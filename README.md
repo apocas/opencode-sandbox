@@ -16,7 +16,7 @@ Sandboxes are Docker containers, or on a Mac a VM each with Apple's
 ## Try it
 
 <p align="center">
-  <img src="docs/demo.gif" width="880" alt="A terminal session. The installer runs. `opencode-sandbox new` asks which SSH key the sandbox may use and shows its new disposable key. opencode opens inside the sandbox and answers a prompt. Then `opencode-sandbox` shows the dashboard, with the sandbox running on gVisor and its API keys kept on the machine.">
+  <img src="docs/demo.gif" width="880" alt="A terminal session. The installer runs. `opencode-sandbox` opens the dashboard, and `n` opens the new-sandbox form with every option set: the network is changed to filtered, with github allowed, and ctrl+s creates the sandbox. Its new disposable key is shown, opencode opens inside the sandbox and answers a prompt, and back in the dashboard the sandbox's details show its filtered network, limits and tripwire.">
 </p>
 
 **1. Install it.** Paste this into a terminal (macOS or Linux):
