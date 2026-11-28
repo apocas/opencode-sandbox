@@ -45,22 +45,6 @@ func (t *Theme) Pick(title, desc string, opts []Option) (string, error) {
 	return v, t.run(s)
 }
 
-// PickMany asks for one or more of opts on the terminal.
-func (t *Theme) PickMany(title, desc string, opts []Option) ([]string, error) {
-	var v []string
-	m := huh.NewMultiSelect[string]().Title(title).Options(options(opts)...).Value(&v).
-		Validate(func(v []string) error {
-			if len(v) == 0 {
-				return errors.New("pick at least one (space to select)")
-			}
-			return nil
-		})
-	if desc != "" {
-		m.Description(desc)
-	}
-	return v, t.run(m)
-}
-
 // Confirm asks a yes/no question on the terminal; no is the default.
 func (t *Theme) Confirm(title, desc string) (bool, error) {
 	var v bool

@@ -57,6 +57,20 @@ func Run(c *core.Core, t *ui.Theme, setupErr error) int {
 	m := newModel(c, t, setupErr)
 	// Where there's something to say first (no engine), it isn't kept waiting.
 	m.intro = setupErr == nil && introWanted()
+	return m.run()
+}
+
+// RunNew shows the dashboard with the new-sandbox form open, as n opens it,
+// filled in with what o says (what `new` was given); the rest has what a
+// sandbox gets by itself.
+func RunNew(c *core.Core, t *ui.Theme, o core.CreateOptions) int {
+	m := newModel(c, t, nil)
+	m.startNew = &o
+	return m.run()
+}
+
+func (m *model) run() int {
+	c := m.c
 	prevRep, prevStderr := c.Rep, run.Stderr
 	c.Rep = newReporter(m.ev)
 	run.Stderr = &lines{emit: func(l string) { m.ev <- noteMsg{text: l, warn: true} }}
@@ -104,6 +118,9 @@ type model struct {
 	// intro: the intro is playing, at introFrame (see intro.go).
 	intro      bool
 	introFrame int
+	// startNew: the form is to be opened as soon as there's room for it,
+	// filled in with these (see RunNew).
+	startNew *core.CreateOptions
 
 	form *huh.Form
 	nf   *newForm
@@ -295,6 +312,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vp.SetHeight(max(m.h-6, 3))
 		if m.mode == healthMode && m.vp.TotalLineCount() > 0 {
 			return m, m.loadHealth() // rewrap
+		}
+		if o := m.startNew; o != nil {
+			m.startNew = nil
+			return m, m.startForm(o)
 		}
 		return m, m.sizeForm()
 	case tea.BackgroundColorMsg:
@@ -728,7 +749,7 @@ func (m *model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.cursor = min(m.cursor+1, max(len(m.rows)-1, 0))
 		}
 	case "n":
-		return m, m.startForm()
+		return m, m.startForm(nil)
 	case "b":
 		if m.isBusy() {
 			return m, nil

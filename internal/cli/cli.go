@@ -181,6 +181,7 @@ func (x *cli) done(msg string) {
 func (x *cli) newCmd(args []string) (int, error) {
 	var o core.CreateOptions
 	var prov string
+	yes := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		value := func(what string) (string, error) {
@@ -200,6 +201,8 @@ func (x *cli) newCmd(args []string) (int, error) {
 			prov, err = value("a provider name (or several: a,b)")
 		case a == "--empty":
 			o.Empty = true
+		case a == "-y" || a == "--yes":
+			yes = true
 		case a == "--network":
 			o.Network, err = value("open, filtered or none")
 		case a == "--allow":
@@ -252,19 +255,29 @@ func (x *cli) newCmd(args []string) (int, error) {
 			return 0, usageError{err.Error()}
 		}
 	}
-	if network == "none" && o.Key == "" {
-		o.Key = "none" // nowhere to log in to: no question to ask
-	}
 	if err := core.CheckLimits(o.Memory, o.CPUs); err != nil {
 		return 0, usageError{err.Error()}
 	}
 	if err := core.CheckTripwire(o.Tripwire, o.Gateway); err != nil {
 		return 0, usageError{err.Error()}
 	}
+	if o.Empty && o.Workspace != "" {
+		return 0, usagef("new takes a folder to copy (%s) or --empty, not both", o.Workspace)
+	}
+	if prov != "" {
+		o.Providers = strings.Split(prov, ",")
+	}
+	// On a terminal, the dashboard's new-sandbox form, filled in with what
+	// was given: every option is there to see and change before the
+	// sandbox is made. -y makes it from what was given, as off a terminal.
+	if x.stdinTTY && x.outTTY && !yes {
+		return tui.RunNew(x.c, x.t, o), nil
+	}
+	if network == "none" && o.Key == "" {
+		o.Key = "none" // nowhere to log in to
+	}
 	ws := "" // of a sandbox that starts empty
 	switch {
-	case o.Empty && o.Workspace != "":
-		return 0, usagef("new takes a folder to copy (%s) or --empty, not both", o.Workspace)
 	case !o.Empty:
 		if ws, err = x.c.ResolveWorkspace(o.Workspace); err != nil {
 			return 0, err
@@ -281,41 +294,11 @@ func (x *cli) newCmd(args []string) (int, error) {
 		if !x.stdinTTY {
 			return 0, usagef("no terminal to ask which SSH key to use; pass -k NAME, -k new or -k none")
 		}
-		choices, why := x.c.KeyChoicesFor(o.Engine, o.Runtime)
-		var opts []ui.Option
-		for _, k := range choices {
-			opts = append(opts, ui.Option{Value: k.Value, Label: k.Label, Detail: k.Detail})
-		}
-		if o.Key, err = x.t.Pick(fmt.Sprintf("Which SSH key may sandbox '%s' use?", o.Name), why, opts); err != nil {
-			return 0, err
-		}
+		return 0, usagef("with -y nothing is asked: pass -k NAME, -k new or -k none (or leave -y out to pick in the form)")
 	}
-	if prov != "" {
-		o.Providers = strings.Split(prov, ",")
-	} else if x.stdinTTY {
-		ps, err := x.c.ProviderChoices()
-		if err != nil {
-			return 0, err
-		}
-		if len(ps) > 1 {
-			var opts []ui.Option
-			for _, p := range ps {
-				opts = append(opts, ui.Option{Value: p.ID, Label: p.ID, Detail: p.Description})
-			}
-			if o.Providers, err = x.t.PickMany(fmt.Sprintf("Which opencode providers may sandbox '%s' use?", o.Name),
-				"Space selects, enter confirms. The sandbox gets only these providers.", opts); err != nil {
-				return 0, err
-			}
-		}
-	}
-	// What often holds secrets is copied like the rest: say so first, while
-	// there's nothing to undo.
+	// What often holds secrets is copied like the rest: say so.
 	if w := x.c.DotFiles(ws).Warning(ui.Tilde(ws)); w != "" {
 		x.rep.Warn(w)
-		if x.stdinTTY && ui.IsTerminal(os.Stderr) {
-			lipgloss.Fprint(os.Stderr, x.t.Dim.Render("Press enter to copy it as it is, or ctrl-c to stop… "))
-			waitEnter()
-		}
 	}
 	created, err := x.c.Create(o)
 	if err != nil {

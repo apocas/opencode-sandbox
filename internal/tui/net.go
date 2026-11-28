@@ -26,7 +26,7 @@ func (m *model) startNet() tea.Cmd {
 	case s == nil:
 		return nil
 	case !s.Filtered:
-		m.say(info, "'%s' has no list of hosts: its network is %s. A filtered network is chosen when a sandbox is made (n, then ctrl+o)", s.Name, ui.Network(*s))
+		m.say(info, "'%s' has no list of hosts: its network is %s. A filtered network is chosen when a sandbox is made (n, then Network)", s.Name, ui.Network(*s))
 		return nil
 	}
 	m.net = netView{sandbox: s.Name}

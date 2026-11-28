@@ -250,8 +250,8 @@ func withForm(t *testing.T) *model {
 func TestFormShowsEverythingAndItsKeys(t *testing.T) {
 	m := withForm(t)
 	out := screen(t, m, 110, 32)
-	for _, want := range []string{"New sandbox", "Folder to copy", "Name", "SSH key", "new disposable key", "none", "Providers", "p1", "p2",
-		"tab complete", "enter next", "esc cancel"} {
+	for _, want := range []string{"New sandbox", "Folder to copy", "Name", "SSH key", "new disposable key", "Providers", "p1", "p2",
+		"ctrl+s create", "tab complete", "enter next", "esc cancel"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("form: missing %q", want)
 		}
@@ -281,6 +281,7 @@ func TestEscAndCtrlCLeaveTheForm(t *testing.T) {
 	// After moving on a field, shift+tab goes back one and esc still leaves.
 	// tab moves on from the name, which has nothing to complete.
 	m := withForm(t)
+	m.nf.placeOK = func(string, string) error { return nil } // nothing runs sandboxes here
 	_, cmd := m.Update(press("enter"))
 	pump(m, cmd, 4)
 	if out := screen(t, m, 110, 32); !strings.Contains(out, "shift+tab previous field") || strings.Contains(out, "tab complete") {
@@ -288,22 +289,13 @@ func TestEscAndCtrlCLeaveTheForm(t *testing.T) {
 	}
 	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	pump(m, cmd, 4)
-	if out := screen(t, m, 110, 32); !strings.Contains(out, "↑ up · ↓ down") || !strings.Contains(out, "enter select") {
-		t.Errorf("tab didn't move on from the name to the key list:\n%s", out)
+	if out := screen(t, m, 110, 32); !strings.Contains(out, "←/→ change") {
+		t.Errorf("tab didn't move on from the name to the key's choice:\n%s", out)
 	}
-	// On the last field, enter creates; while filtering it, esc ends the
-	// filter first and only then leaves the form.
+	// On the providers' list, esc while filtering ends the filter first, and
+	// only then leaves the form.
 	_, cmd = m.Update(press("enter"))
 	pump(m, cmd, 4)
-	if out := screen(t, m, 110, 32); !strings.Contains(out, "enter create") || !strings.Contains(out, "esc cancel") {
-		t.Errorf("on the last field:\n%s", out)
-	}
-	// tab there doesn't create the sandbox.
-	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
-	pump(m, cmd, 4)
-	if m.mode != formMode || m.busy != "" {
-		t.Fatalf("tab on the last field left the form: mode %v, busy %q", m.mode, m.busy)
-	}
 	_, cmd = m.Update(press("/"))
 	pump(m, cmd, 4)
 	m.Update(press("esc"))
@@ -312,7 +304,23 @@ func TestEscAndCtrlCLeaveTheForm(t *testing.T) {
 	}
 	m.Update(press("esc"))
 	if m.mode != listMode {
-		t.Error("esc on the second field didn't leave the form")
+		t.Error("esc on the providers didn't leave the form")
+	}
+	// On the last field, enter creates; tab there doesn't.
+	m = withForm(t)
+	m.nf.placeOK = func(string, string) error { return nil }
+	for _, k := range []tea.KeyPressMsg{press("enter"), press("enter"), press("enter"), {Code: tea.KeySpace, Text: " "}, press("enter"),
+		press("enter"), press("enter"), press("enter"), press("enter"), press("enter"), press("enter"), press("enter")} {
+		_, cmd = m.Update(k)
+		pump(m, cmd, 4)
+	}
+	if out := screen(t, m, 110, 32); !strings.Contains(out, "enter create") || !strings.Contains(out, "opencode arguments") {
+		t.Errorf("on the last field:\n%s", out)
+	}
+	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	pump(m, cmd, 4)
+	if m.mode != formMode || m.busy != "" {
+		t.Fatalf("tab on the last field left the form: mode %v, busy %q", m.mode, m.busy)
 	}
 }
 
@@ -501,16 +509,27 @@ func TestCompletingUnderHome(t *testing.T) {
 	}
 }
 
-// ctrl+o adds the options that have defaults to the form, after its last
-// field; without it, they aren't asked and a sandbox gets the defaults.
-func TestFormMoreOptions(t *testing.T) {
+// Every option is on the form from the start, each on a line of its own,
+// with what a sandbox gets when it isn't changed.
+func TestFormShowsEveryOption(t *testing.T) {
 	m := withForm(t)
-	out := screen(t, m, 110, 32)
-	if !strings.Contains(out, "ctrl+o more options") || strings.Contains(out, "Runs in") {
-		t.Errorf("the form before ctrl+o:\n%s", out)
+	out := screen(t, m, 110, 50)
+	if os.Getenv("SHOW") != "" {
+		t.Log("\n" + out)
 	}
-	if o := m.nf.options("x"); o.Network != "open" || o.Gateway != "on" || o.Engine != "" || o.Runtime != "" || o.Key != "new" {
-		t.Errorf("what's asked for without more options: %+v", o)
+	for _, want := range []string{"New sandbox", "Folder to copy", "Name", "SSH key", "Providers", "Network", "open  the internet, your network",
+		"Allowed hosts", "only with a filtered network", "Runs in", "automatic", "API keys", "proxied  they stay on this machine", "Tripwire", "on  decoy credentials",
+		"Memory", "CPUs", "opencode arguments", "none (e.g. --model provider/model)", "ctrl+s create"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the form lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "ctrl+o") {
+		t.Errorf("the form still hides options behind ctrl+o:\n%s", out)
+	}
+	if o := m.nf.options("x"); o.Network != "open" || o.Gateway != "on" || o.Engine != "" || o.Runtime != "" || o.Key != "new" ||
+		o.Tripwire != "on" || o.Memory != "" || o.CPUs != "" || len(o.Args) != 0 {
+		t.Errorf("what's asked for when nothing is changed: %+v", o)
 	}
 	enter := press("enter")
 	walk := func(keys ...tea.KeyPressMsg) {
@@ -520,42 +539,31 @@ func TestFormMoreOptions(t *testing.T) {
 			pump(m, cmd, 6)
 		}
 	}
-	walk(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
-	out = screen(t, m, 110, 32)
-	if !m.nf.more || strings.Contains(out, "ctrl+o more options") || !strings.Contains(out, "more options follow the last field") {
-		t.Fatalf("after ctrl+o: more %v\n%s", m.nf.more, out)
-	}
-	// Through the first page: folder, name, key, a provider.
+	// Through folder, name, key and a provider, to the network: → changes it.
 	walk(enter, enter, enter, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}, enter)
-	out = screen(t, m, 110, 48)
-	for _, want := range []string{"New sandbox: more options", "Network", "open", "none", "only its providers, through the gateway", "Runs in", "API keys", "on this machine", "inside the sandbox",
-		"filtered", "only its providers and the hosts you allow", "Allowed hosts", "github, example.com",
-		"Tripwire", "decoy credentials in its home", "and the sandbox is stopped", "no decoys",
-		"Memory", "the most it may use, like 8g or 512m"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("the second page lacks %q:\n%s", want, out)
-		}
+	if out := screen(t, m, 110, 50); !strings.Contains(out, "←/→ change") {
+		t.Errorf("on a choice, its keys:\n%s", out)
 	}
-	if m.mode != formMode {
-		t.Fatalf("the form ended before its second page: mode %v", m.mode)
-	}
-	// A filtered network keeps the key that was picked, and takes a list of hosts.
-	walk(press("j"), enter)
+	walk(tea.KeyPressMsg{Code: tea.KeyRight})
 	if m.nf.network != "filtered" {
 		t.Fatalf("network picked: %q", m.nf.network)
 	}
+	if out := screen(t, m, 110, 50); !strings.Contains(out, "hosts, or github, gitlab, npm, pypi, go") {
+		t.Errorf("with a filtered network, the hosts field says what it takes:\n%s", out)
+	}
+	// A filtered network keeps the key that was picked, and takes a list of hosts.
 	m.nf.allow = "github, example.com:8443  *.corp.example"
 	if o := m.nf.options("x"); o.Network != "filtered" || o.Key != "new" || strings.Join(o.Allow, "|") != "github|example.com:8443|*.corp.example" {
 		t.Errorf("what's asked for with a filtered network: %+v", o)
 	}
 	m.nf.allow = ""
 	// No network: no key, whatever was picked before; and the gateway.
-	m.nf.network = "none"
+	walk(tea.KeyPressMsg{Code: tea.KeyRight})
 	if o := m.nf.options("x"); o.Network != "none" || o.Key != "none" || len(o.Providers) != 1 {
 		t.Errorf("what's asked for without a network: %+v", o)
 	}
-	if o := m.nf.options("x"); o.Tripwire != "on" {
-		t.Errorf("the tripwire by default: %+v", o)
+	if out := screen(t, m, 110, 50); !strings.Contains(out, "none, whichever is picked: without a network it has nowhere to log in to") {
+		t.Errorf("without a network, the key field says so:\n%s", out)
 	}
 	m.nf.tripwire = "stop"
 	if o := m.nf.options("x"); o.Tripwire != "stop" {
@@ -566,6 +574,7 @@ func TestFormMoreOptions(t *testing.T) {
 	if o := m.nf.options("x"); o.Gateway != "off" || o.Memory != "" || o.CPUs != "" {
 		t.Errorf("gateway off: %+v", o)
 	}
+	m.nf.gateway, m.nf.network = "on", "open"
 	// Its limits, as typed; what can't be one is refused in the field's words.
 	m.nf.memory, m.nf.cpus = " 8g ", "6"
 	if o := m.nf.options("x"); o.Memory != "8g" || o.CPUs != "6" {
@@ -582,10 +591,52 @@ func TestFormMoreOptions(t *testing.T) {
 	if err := limitError(core.CheckLimits("", "")); err != nil {
 		t.Errorf("fields left empty: %v", err)
 	}
+	// opencode's own arguments, taken apart as a shell would.
+	m.nf.args = `--model "p1/m 1" --agent plan`
+	if o := m.nf.options("x"); strings.Join(o.Args, "|") != "--model|p1/m 1|--agent|plan" {
+		t.Errorf("opencode's arguments: %q", o.Args)
+	}
 	// Where it runs, as the form holds it.
 	for v, want := range map[string][2]string{"|": {"", ""}, "apple|": {"apple", ""}, "docker|runsc-ssh": {"docker", "runsc-ssh"}} {
 		if e, rt := placeOf(v); e != want[0] || rt != want[1] {
 			t.Errorf("placeOf(%q) = %q, %q", v, e, rt)
+		}
+	}
+	// ctrl+s creates it from any field, once everything checks; else it
+	// says which field is wrong, and the form stays. (Nothing runs
+	// sandboxes here: anywhere will do.)
+	m.nf.placeOK = func(string, string) error { return nil }
+	m.nf.memory = "8"
+	walk(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.mode != formMode || !strings.Contains(m.status, `Memory: "8" isn't an amount of memory`) {
+		t.Errorf("ctrl+s with a wrong field: mode %v, %q", m.mode, m.status)
+	}
+	m.nf.memory = "8g"
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.mode != progressMode || cmd == nil || m.busy == "" {
+		t.Fatalf("ctrl+s didn't create: mode %v, busy %q, %q", m.mode, m.busy, m.status)
+	}
+	notes := strings.Join(m.prog.notes, "\n")
+	for _, want := range []string{"network open", "API keys proxied", "tripwire on", "8 GB of memory, 6 CPUs", `opencode --model "p1/m 1" --agent plan`} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("the progress doesn't say %q: %q", want, notes)
+		}
+	}
+}
+
+func TestSplitArgs(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "  ": "", "--version": "--version", `--model a/b  --x`: "--model|a/b|--x",
+		`"a b" 'c d' e\ f`: "a b|c d|e f", `--k="x y"`: "--k=x y", `''`: "", `'' x`: "|x", `a"b"c`: "abc", `'a\b'`: `a\b`,
+	} {
+		got, err := splitArgs(in)
+		if err != nil || strings.Join(got, "|") != want || want == "" && len(got) != 0 && in != `''` {
+			t.Errorf("%q: %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{`"open`, `'open`, `x\`} {
+		if got, err := splitArgs(in); err == nil {
+			t.Errorf("%q was taken: %q", in, got)
 		}
 	}
 }
@@ -595,10 +646,71 @@ func TestFormMoreOptions(t *testing.T) {
 func TestFormWithoutNetworkByDefault(t *testing.T) {
 	t.Setenv(core.NetworkEnv, "none")
 	m := withForm(t)
-	if out := screen(t, m, 110, 32); !strings.Contains(out, "new sandboxes get no network (OPENCODE_SANDBOX_NETWORK)") {
+	if out := screen(t, m, 110, 50); !strings.Contains(out, "none, whichever is picked: without a network it has nowhere to log in to") ||
+		!strings.Contains(out, "none  only its providers") {
 		t.Errorf("the form doesn't say so:\n%s", out)
 	}
 	if o := m.nf.options("x"); o.Network != "none" || o.Key != "none" {
 		t.Errorf("what's asked for: %+v", o)
+	}
+}
+
+// `new` opens the form at once, filled in with what it was given; what it
+// wasn't given is what a sandbox gets by itself.
+func TestFormFilledInByNew(t *testing.T) {
+	t.Setenv(core.TripwireEnv, "")
+	t.Setenv(core.NetworkEnv, "")
+	cfg := filepath.Join(t.TempDir(), "oc.json")
+	if err := os.WriteFile(cfg, []byte(`{"provider":{"p1":{"name":"One","models":{"m1":{}}},"p2":{"name":"Two","models":{"m2":{}}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENCODE_SANDBOX_CONFIG", cfg)
+	dir := t.TempDir()
+	m := newTest(t)
+	m.startNew = &core.CreateOptions{Workspace: dir, Name: "from-new", Key: "none", Providers: []string{"p2"},
+		Network: "filtered", Allow: []string{"github", "example.com:8443"}, Engine: "docker", Runtime: "runc",
+		Memory: "2g", CPUs: "3", Tripwire: "stop", Args: []string{"--model", "p2/m2", "it's"}}
+	out := screen(t, m, 110, 60)
+	if m.mode != formMode || m.intro {
+		t.Fatalf("not straight into the form: mode %v, intro %v", m.mode, m.intro)
+	}
+	nf := m.nf
+	if nf.name != "from-new" || nf.key != "none" || strings.Join(nf.providers, ",") != "p2" || nf.network != "filtered" ||
+		nf.allow != "github, example.com:8443" || nf.place != "docker|runc" || nf.memory != "2g" || nf.cpus != "3" ||
+		nf.tripwire != "stop" || nf.args != `--model p2/m2 'it'\''s'` {
+		t.Errorf("filled in: %+v", nf)
+	}
+	for _, want := range []string{"from-new", "github, example.com:8443", "docker runc  as asked for", "2g", "stop  and the sandbox is stopped"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the form doesn't show %q:\n%s", want, out)
+		}
+	}
+	// What the form asks for is what was given.
+	m.nf.placeOK = func(string, string) error { return nil }
+	o := nf.options("from-new")
+	if o.Key != "none" || o.Network != "filtered" || o.Engine != "docker" || o.Runtime != "runc" || o.Tripwire != "stop" ||
+		strings.Join(o.Args, "|") != "--model|p2/m2|it's" || strings.Join(o.Allow, ",") != "github,example.com:8443" {
+		t.Errorf("asked for: %+v", o)
+	}
+	// Nothing given: the form as n opens it. A folder of nothing: empty.
+	m = newTest(t)
+	m.startNew = &core.CreateOptions{Empty: true}
+	screen(t, m, 110, 60)
+	if m.mode != formMode || m.nf.folder != "" || m.nf.key != "new" || m.nf.network != "open" || m.nf.tripwire != "on" || m.nf.place != "|" {
+		t.Errorf("with nothing but --empty: %+v", m.nf)
+	}
+	// esc leaves it for the list, as from n.
+	m.Update(press("esc"))
+	if m.mode != listMode {
+		t.Errorf("esc: mode %v", m.mode)
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	for _, a := range []string{"plain", "--model=a/b", "two words", "it's", `"quoted"`, "", `back\slash`, "tab\there"} {
+		got, err := splitArgs(shellQuote(a))
+		if err != nil || len(got) != 1 || got[0] != a {
+			t.Errorf("%q written as %s, read back as %q, %v", a, shellQuote(a), got, err)
+		}
 	}
 }

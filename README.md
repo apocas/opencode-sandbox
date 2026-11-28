@@ -32,9 +32,10 @@ cd ~/my-project
 opencode-sandbox new
 ```
 
-It asks which SSH key the sandbox may use (and which provider, if you have
-several), then opens opencode on a copy of the folder. Quit opencode to close
-the sandbox. Your own folder is never touched.
+It shows the new sandbox's options: this folder, its SSH key, network,
+memory and the rest, each already set. Change what you want and press
+`ctrl-s`; opencode opens on a copy of the folder. Quit opencode to close the
+sandbox. Your own folder is never touched.
 
 **3. Come back to it.** Run it on its own:
 
@@ -471,7 +472,7 @@ skips it, `OPENCODE_SANDBOX_INTRO=off` turns it off.
 |---|---|
 | `↑` `↓` (`k` `j`) | move |
 | `enter` | open the sandbox, continuing its last session (or attach to it if it's open) |
-| `n` | create a sandbox. In the form, `ctrl-o` asks the rest: network and allowed hosts, where it runs, API keys, tripwire, memory and CPUs. An empty folder field copies nothing |
+| `n` | create a sandbox: a form with every option `new` takes, each set to what a sandbox gets if you leave it (network, where it runs, API keys, tripwire, memory, CPUs, opencode's own arguments…). Change what you want; `ctrl-s` creates it from any field. An empty folder field copies nothing |
 | `esc` | back, without doing anything (as does `ctrl-c`); while a sandbox is being created, back to the list as the work carries on |
 | `s` | bash inside the sandbox (it must be open) |
 | `c` / `g` | copy a file or folder into its `/workspace` / out of it, into the current folder |
@@ -487,14 +488,15 @@ skips it, `OPENCODE_SANDBOX_INTRO=off` turns it off.
 ### Commands
 
 ```bash
-opencode-sandbox new ~/src/api                 # asks for the key and provider
-opencode-sandbox new . -n api -k new -p my-provider
+opencode-sandbox new ~/src/api                 # the form, for that folder
+opencode-sandbox new . -n api --network filtered   # the form, with those filled in
+opencode-sandbox new . -y -n api -k new -p my-provider   # no form: made from these
 opencode-sandbox new --empty                   # nothing copied in
 opencode-sandbox open api                      # continue where you left off
 ```
 
 ```
-opencode-sandbox new [DIR] [-n NAME] [-k KEY] [-p PROVIDER] [OPTIONS] [-- ARGS...]
+opencode-sandbox new [DIR] [-n NAME] [-k KEY] [-p PROVIDER] [OPTIONS] [-y] [-- ARGS...]
 ```
 
 | Option of `new` | |
@@ -502,8 +504,8 @@ opencode-sandbox new [DIR] [-n NAME] [-k KEY] [-p PROVIDER] [OPTIONS] [-- ARGS..
 | `DIR` | folder to copy in (default: the current one). Your home folder, `~/.ssh` and similar are refused |
 | `--empty` | copy nothing: `/workspace` starts empty |
 | `-n NAME` | sandbox name (default: the folder's name plus a random suffix) |
-| `-k KEY` | a key name from `~/.ssh`, `new` (disposable) or `none`; asked if omitted. Only `new` or `none` on [some platforms](#platforms) |
-| `-p PROVIDER` | provider ids from your opencode config, several as `a,b`; asked if omitted, automatic if you have only one |
+| `-k KEY` | a key name from `~/.ssh`, `new` (disposable) or `none`; picked in the form if omitted, needed with `-y`. Only `new` or `none` on [some platforms](#platforms) |
+| `-p PROVIDER` | provider ids from your opencode config, several as `a,b`; picked in the form if omitted, automatic if you have only one |
 | `--network open\|filtered\|none` | what it reaches ([Network](#network)) |
 | `--allow HOSTS` | the hosts and built-in lists a [filtered network](#a-filtered-network) reaches, as `a,b`; implies `--network filtered` |
 | `--engine docker\|apple` | where it runs (default: Apple container where that runs, else Docker) |
@@ -511,11 +513,12 @@ opencode-sandbox new [DIR] [-n NAME] [-k KEY] [-p PROVIDER] [OPTIONS] [-- ARGS..
 | `--gateway on\|off` | `off` puts its providers' API keys in its config ([API keys](#api-keys)) |
 | `--tripwire on\|stop\|off` | decoy credentials in its home; `stop` also stops it when one leaves, `off` plants none ([Tripwire](#tripwire)) |
 | `--memory AMOUNT`, `--cpus N` | the most memory (`8g`, `512m`) and CPUs it may use (default `4g` and 4; [Memory and CPUs](#memory-and-cpus)) |
+| `-y` | don't open the form: create it from what's given (as off a terminal) |
 | `-- ARGS` | passed to opencode |
 
 `--network`, `--engine`, `--runtime`, `--gateway`, `--tripwire`, `--memory`
 and `--cpus` have defaults you can set in the [environment](#configuration);
-in the dashboard's form, `ctrl-o` asks them.
+the dashboard's form shows them all, with opencode's own arguments.
 
 | Command | |
 |---|---|
@@ -537,8 +540,9 @@ in the dashboard's form, `ctrl-o` asks them.
 | `help [COMMAND]` | help, or all options of a command |
 | `version` | the opencode-sandbox and opencode versions |
 
-On a terminal, commands ask with menus and show progress; in scripts and pipes
-they never ask: pass `-k`, `-p`, a NAME or `-y`. `NO_COLOR=1` turns colors off.
+On a terminal, `new` opens the dashboard's form filled in with what you gave
+it, and `open` without a NAME asks which; in scripts and pipes nothing is
+asked: pass `-k`, `-p`, a NAME or `-y`. `NO_COLOR=1` turns colors off.
 
 Quitting opencode or closing the terminal stops the sandbox and unloads its
 key. `ctrl-]` `ctrl-]` detaches and leaves it running (not in Apple

@@ -68,8 +68,8 @@ gwlog() {
 # flat CMD...: CMD's output as one line (health wraps its lines)
 flat() { "$@" 2>&1 | tr -s ' \n' ' '; }
 # pty KEYS CMD...: run CMD on a 120x30 terminal, pressing KEYS a second
-# apart after 3 seconds: enter, space, down, up, esc, wait (2 more seconds),
-# or text to type.
+# apart after 3 seconds: enter, space, down, up, esc, ctrl-u, ctrl-s, wait
+# (2 more seconds), or text to type.
 pty() {
   local keys="$1"; shift
   local cmd; cmd="stty cols 120 rows 30 2>/dev/null; exec $(printf '%q ' "$@")"
@@ -78,7 +78,8 @@ pty() {
     for k in $keys; do
       case "$k" in
         enter) printf '\r' ;; space) printf ' ' ;; down) printf '\033[B' ;; up) printf '\033[A' ;;
-        esc) printf '\033' ;; wait) sleep 2 ;; *) printf '%s' "$k" ;;
+        esc) printf '\033' ;; ctrl-u) printf '\025' ;; ctrl-s) printf '\023' ;;
+        wait) sleep 2 ;; *) printf '%s' "$k" ;;
       esac
       sleep 1
     done
@@ -210,14 +211,20 @@ cat >"$T/blocking.py" <<'EOF'
 import fcntl, os
 print("terminal:", "NON-BLOCKING" if fcntl.fcntl(0, fcntl.F_GETFL) & os.O_NONBLOCK else "blocking")
 EOF
-out="$(OPENCODE_SANDBOX_SEED_HOSTS="github.com" pty "enter" bash -c "\"$BIN\" new -n it-c -- --version; python3 \"$T/blocking.py\"" 2>&1)"
-grep -q 'Which SSH key' <<<"$out" && grep -q 'opening sandbox' <<<"$out" && ok "key picker" || bad "key picker" "$out"
+# new opens the dashboard's form, filled in with what it was given; ctrl+s
+# creates the sandbox, its new key is shown, enter opens it, and once
+# opencode is done the dashboard is back.
+out="$(OPENCODE_SANDBOX_SEED_HOSTS="github.com" pty "ctrl-s wait wait wait wait enter wait wait wait q" bash -c "\"$BIN\" new -n it-c -- --version; python3 \"$T/blocking.py\"" 2>&1)"
+grep -q 'Folder to copy' <<<"$out" && grep -q 'SSH key' <<<"$out" && grep -q 'New disposable SSH key for .it-c.' <<<"$out" \
+  && grep -qE 'opencode v?[0-9]' <<<"$out" && ok "new opens the form, and the sandbox from there" || bad "new opens the form, and the sandbox from there" "$(tail -c 3000 <<<"$out")"
 grep -q 'terminal: blocking' <<<"$out" && ok "the terminal is left in blocking mode" || bad "the terminal is left in blocking mode" "$(tail -c 600 <<<"$out")"
 if ssh-keygen -F github.com -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then
   [[ -s "$DATA/known_hosts" ]] && ok "seed hosts" || bad "seed hosts"
 fi
-out="$(OPENCODE_SANDBOX_CONFIG="$T/two.json" pty "space down space enter" "$BIN" new -n it-d -k none -- --version 2>&1)"
-grep -q 'Which opencode providers' <<<"$out" && grep -q 'opening sandbox' <<<"$out" && ok "provider picker" || bad "provider picker" "$out"
+# The providers, picked in the form: past the folder, the name and the key
+# (filled in), both are selected.
+out="$(OPENCODE_SANDBOX_CONFIG="$T/two.json" pty "enter enter enter space down space ctrl-s wait wait wait wait q" "$BIN" new -n it-d -k none -- --version 2>&1)"
+grep -q 'Providers the sandbox may use' <<<"$out" && grep -qE 'opencode v?[0-9]' <<<"$out" && ok "providers picked in the form" || bad "providers picked in the form" "$(tail -c 3000 <<<"$out")"
 check "both providers chosen" 'it-d .*(p1,p2|p2,p1)' "$BIN" ls
 if (( ALL )); then
   out="$(pty "enter" "$BIN" open 2>&1)"
@@ -237,7 +244,7 @@ grep -q 'Folder to copy' <<<"$out" && grep -q 'no sandbox created' <<<"$out" \
 [[ "$(names | grep -c '^it-')" == 4 ]] && ok "the form created nothing" || bad "the form created nothing" "$("$BIN" ls)"
 
 echo "== the gateway, and closing the terminal"
-pty "" "$BIN" new -n it-h -k none --memory 2g --cpus 2 >/dev/null 2>&1 &
+pty "" "$BIN" new -y -n it-h -k none --memory 2g --cpus 2 >/dev/null 2>&1 &
 job=$!
 for _ in $(seq 60); do [[ "$(state opencode-sandbox-it-h)" == running ]] && break; sleep 1; done
 # The sandbox's opencode config and what it was started with: the real key is
@@ -288,7 +295,7 @@ mem="${out%%$'\n\n'*}" cpu="${out#*$'\n\n'}" held=0
 for v in $mem; do [[ "$v" =~ ^[0-9]+$ ]] && (( v == 2147483648 || (v > 1048576 && v <= 2097152) )) && held=1; done
 (( held )) && ok "inside, it has no more memory than its limit" || bad "inside, it has no more memory than its limit" "$out"
 grep -qxE '200000 100000|2' <<<"$cpu" && ok "nor more CPUs" || bad "nor more CPUs" "$out"
-pid="$(pgrep -f -- "$BIN new -n it-h" | head -1)"
+pid="$(pgrep -f -- "$BIN new -y -n it-h" | head -1)"
 if [[ -n "$pid" ]]; then
   kill -HUP "$pid"
   for _ in $(seq 30); do [[ "$(state opencode-sandbox-it-h)" == exited ]] && break; sleep 1; done
@@ -326,8 +333,9 @@ grep -q 'has dot files, which often hold secrets.*: \.env, app/\.env\.local\. An
   && ok "new names the dot files it copies" || bad "new names the dot files it copies" "$out"
 out="$("$BIN" new "$T/ws" -n it-f -k none -- --version 2>&1 </dev/null)"
 grep -q 'dot files' <<<"$out" && bad "no warning without dot files" "$out" || ok "no warning without dot files"
-out="$(pty "wait enter" "$BIN" new "$T/dots" -n it-g -k none -- --version 2>&1)"
-grep -q 'Press enter to copy it as it is' <<<"$out" && grep -q 'opening sandbox' <<<"$out" && ok "on a terminal it asks first" || bad "on a terminal it asks first" "$out"
+out="$(pty "wait ctrl-s wait wait wait q" "$BIN" new "$T/dots" -n it-g -k none -- --version 2>&1)"
+grep -q 'its dot files too, which often hold secrets' <<<"$out" && grep -qE 'opencode v?[0-9]' <<<"$out" \
+  && ok "on a terminal, the form names them first" || bad "on a terminal, the form names them first" "$(tail -c 3000 <<<"$out")"
 check "cp names them too" 'is a dot file, which often holds secrets' "$BIN" cp it-f "$T/dots/.env"
 
 echo "== nothing copied"
@@ -344,6 +352,8 @@ check "files can be copied in later" 'copied .*extra.txt into it-z' "$BIN" cp it
 check "and out again" 'copied it-z:/workspace/extra.txt' "$BIN" get it-z extra.txt
 cd "$T/ws"
 refuse "a folder and --empty at once" 'or --empty, not both' "$BIN" new "$T/ws" --empty -n it-x -k none
+out="$(pty "" "$BIN" new -y "$T/ws" -n it-x 2>&1)"
+grep -q 'with -y nothing is asked: pass -k NAME' <<<"$out" && ok "-y asks nothing: it needs a key" || bad "-y asks nothing: it needs a key" "$out"
 
 echo "== without a network, and where it runs"
 # No network: opencode still reaches its provider, through the gateway, and
@@ -382,7 +392,7 @@ echo "== a filtered network"
 # its list. The stand-in provider on this machine is the host to reach: by
 # its address (127.0.0.1) and by a name that leads there (localhost).
 PP="$(cat "$T/provider.port")"
-pty "" "$BIN" new -n it-n -k none --network filtered >/dev/null 2>&1 &
+pty "" "$BIN" new -y -n it-n -k none --network filtered >/dev/null 2>&1 &
 job=$!
 for _ in $(seq 60); do [[ "$(state opencode-sandbox-it-n)" == running ]] && break; sleep 1; done
 for _ in $(seq 40); do pgrep -f -- "$BIN --internal-gateway it-n" >/dev/null && break; sleep 0.5; done
@@ -446,7 +456,7 @@ check "its provider needs no rule" '"id": "m1"' xc it-n sh -c "curl -sS -m 20 $a
 # Its tripwire: the host only a decoy credential names is never reached.
 check "a connection to the host of a decoy is refused" 'CONNECT tunnel failed, response 403' web -p "https://nexus.internal/"
 check "and caught" 'its host\) in a connection to nexus.internal:443' "$BIN" tripwire it-n
-pid="$(pgrep -f -- "$BIN new -n it-n" | head -1)"
+pid="$(pgrep -f -- "$BIN new -y -n it-n" | head -1)"
 [[ -z "$pid" ]] || kill -HUP "$pid"
 wait "$job" 2>/dev/null
 # opencode itself, with a filtered network.
@@ -473,7 +483,7 @@ echo "== the tripwire"
 # Decoy credentials in a new sandbox's home, planted by its gateway as it
 # opens; a request that carries one out is refused, and what was caught is
 # written down.
-pty "" "$BIN" new -n it-t -k none >/dev/null 2>&1 &
+pty "" "$BIN" new -y -n it-t -k none >/dev/null 2>&1 &
 job=$!
 for _ in $(seq 60); do [[ "$(state opencode-sandbox-it-t)" == running ]] && break; sleep 1; done
 for _ in $(seq 40); do xc it-t test -s /home/agent/.npmrc 2>/dev/null && break; sleep 0.5; done
@@ -502,11 +512,11 @@ grep -qE "^  ~/.aws/credentials +an AWS secret key$" <<<"$out" && grep -q '^caug
   && ok "tripwire shows the decoys and what was caught" || bad "tripwire shows the decoys and what was caught" "$out"
 check "what was caught can be forgotten" "forgot what sandbox 'it-t''s tripwire caught" "$BIN" tripwire it-t --clear
 check "and is" 'nothing was caught' "$BIN" tripwire it-t
-pid="$(pgrep -f -- "$BIN new -n it-t" | head -1)"
+pid="$(pgrep -f -- "$BIN new -y -n it-t" | head -1)"
 [[ -z "$pid" ]] || kill -HUP "$pid"
 wait "$job" 2>/dev/null
 # Stopped, where it's asked for.
-pty "" "$BIN" new -n it-y -k none --tripwire stop >/dev/null 2>&1 &
+pty "" "$BIN" new -y -n it-y -k none --tripwire stop >/dev/null 2>&1 &
 job=$!
 for _ in $(seq 60); do [[ "$(state opencode-sandbox-it-y)" == running ]] && break; sleep 1; done
 for _ in $(seq 40); do xc it-y test -s /home/agent/.npmrc 2>/dev/null && break; sleep 0.5; done
@@ -543,6 +553,12 @@ USUAL="$(( HAS_MB < 4096 ? HAS_MB : 4096 )) $(( HAS_CPUS < 4 ? HAS_CPUS : 4 ))"
 [[ "$(limits it-r)" == "$USUAL" ]] && ok "a sandbox may use 4 GB and 4 CPUs, or all its engine has ($USUAL)" || bad "the usual limits ($USUAL)" "$(limits it-r)"
 check "the limits asked for" 'opencode v?[0-9]' "$BIN" new "$T/ws" -n it-l -k none --memory 1g --cpus 1 -- --version
 [[ "$(limits it-l)" == "1024 1" ]] && ok "the engine holds it to them" || bad "the engine holds it to them" "$(limits it-l)"
+# The dashboard's form shows every option; one is changed (memory), the rest
+# left, and ctrl+s creates the sandbox from there.
+pty "n wait ctrl-u enter it-ui enter enter enter enter enter enter enter 1g ctrl-s wait wait wait wait wait esc wait q" "$BIN" >"$T/form.out" 2>&1
+grep -q 'opencode arguments' "$T/form.out" && ok "the form shows every option" || bad "the form shows every option" "$(tail -c 2000 "$T/form.out")"
+[[ "$(limits it-ui)" == "1024 $(( HAS_CPUS < 4 ? HAS_CPUS : 4 ))" ]] && ok "a sandbox made from it gets what was set there" || bad "a sandbox made from it gets what was set there" "$(limits it-ui)"
+check "and nothing copied, as the folder was left empty" 'it-ui .* nothing' "$BIN" ls
 if [[ "$ENGINE" != apple ]]; then
   # No swap to spill into: memory and swap together are capped at the same.
   [[ "$(docker inspect -f '{{.HostConfig.MemorySwap}}' opencode-sandbox-it-l)" == 1073741824 ]] && ok "and it has no swap" || bad "and it has no swap"
@@ -569,7 +585,7 @@ if (( ALL )); then
   check "ls empty again" 'no sandboxes' "$BIN" ls
 else
   skip "rm --all -y"
-  check "rm the rest by name" 'removed it-c' "$BIN" rm it-c it-d it-h it-q it-k it-e it-f it-g it-m it-o it-r it-s it-z it-l it-u it-n it-v it-t it-y it-p
+  check "rm the rest by name" 'removed it-c' "$BIN" rm it-c it-d it-h it-q it-k it-e it-f it-g it-m it-o it-r it-s it-z it-l it-u it-n it-v it-t it-y it-p it-ui
   none "ls has none of the test's again"
 fi
 

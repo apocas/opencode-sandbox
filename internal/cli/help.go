@@ -23,15 +23,20 @@ func termWidth() int {
 type command struct{ name, args, short, long string }
 
 var commands = []command{
-	{"new", "[DIR] [-n NAME] [-k KEY] [-p PROVIDER] [OPTIONS] [-- ARGS]", "create a sandbox with a copy of DIR and open it", `
+	{"new", "[DIR] [-n NAME] [-k KEY] [-p PROVIDER] [OPTIONS] [-y] [-- ARGS]", "create a sandbox with a copy of DIR and open it", `
 Creates a NEW sandbox with a copy of DIR (default: the current folder) in
 /workspace, and opens opencode in it. DIR is copied, never mounted, so nothing
 the agent does reaches it. Your home folder, ~/.ssh and opencode-sandbox's own
 data are refused. Dot files in DIR that may hold secrets (.env, .npmrc…) are
-copied like the rest: they're named first, and on a terminal you're asked.
+copied like the rest: they're named first.
+
+On a terminal, it opens the dashboard's new-sandbox form, filled in with
+what you give here and showing every other option: change what you want, and
+ctrl+s creates the sandbox. With -y, or off a terminal, it's created from
+what you give here, asking nothing.
 
   -n NAME      sandbox name (default: the folder's name plus a random suffix)
-  -k KEY       the one SSH key the sandbox may use (asked if omitted):
+  -k KEY       the one SSH key the sandbox may use (needed with -y):
                  NAME  a key pair from ~/.ssh, e.g. id_ed25519
                  new   a new disposable key, deleted with the sandbox; its
                        public part is shown so you can authorize it. Kept in
@@ -42,8 +47,9 @@ copied like the rest: they're named first, and on a terminal you're asked.
                only "new" and "none" are offered, and the new key's private
                part is stored inside the sandbox, where the agent can read it.
   -p PROVIDER  the opencode provider(s) the sandbox may use, from your
-               opencode config; several as a,b (asked if omitted, automatic
-               if you have only one). The sandbox gets a config with only
+               opencode config; several as a,b (picked in the form if
+               omitted, automatic if you have only one). The sandbox gets
+               a config with only
                those providers; opencode's built-in providers are switched
                off. Their API keys stay on this machine: opencode reaches
                each provider through a gateway that puts its key in. So do
@@ -82,6 +88,7 @@ copied like the rest: they're named first, and on a terminal you're asked.
                the most memory it may use, like 8g or 512m (default: 4g). Over
                that, what runs in it is stopped; this machine isn't starved.
   --cpus N     the most CPUs it may use (default: 4)
+  -y, --yes    don't open the form: create it from what's given here
   -- ARGS      pass the remaining arguments to opencode
 
 A sandbox never gets more memory or CPUs than its engine has. The defaults of

@@ -139,11 +139,17 @@ func (m *model) footer() string {
 	case netMode:
 		items = []string{k("a", "allow the host"), k("d", "deny it"), k("↑/↓", "move"), k("r", "refresh"), k("esc", "back")}
 	case formMode:
-		for _, h := range formHints(m.form) {
-			items = append(items, k(h[0], h[1]))
+		// Creating is a key away from any field (on the last, enter's):
+		// what isn't changed keeps what's shown.
+		hints, last := formHints(m.form), false
+		for _, h := range hints {
+			last = last || h[1] == "create"
 		}
-		if m.nf != nil && !m.nf.more {
-			items = append(items, k("ctrl+o", "more options"))
+		if !last {
+			items = append(items, k("ctrl+s", "create"))
+		}
+		for _, h := range hints {
+			items = append(items, k(h[0], h[1]))
 		}
 	case progressMode:
 		if m.prog.finished {

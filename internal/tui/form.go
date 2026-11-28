@@ -25,10 +25,8 @@ type newForm struct {
 	providers         []string
 	defaults          map[string]string // a default name for each folder
 
-	// more: the options that have defaults are asked too (ctrl+o).
-	more bool
-	// network is "open" or "none", place where it runs (see placeOf), and
-	// gateway "on" or "off": what CreateOptions takes.
+	// network is "open", "filtered" or "none", place where it runs (see
+	// placeOf), and gateway "on" or "off": what CreateOptions takes.
 	network, place, gateway string
 	// memory ("8g") and cpus ("6") are the most it may use; each empty for
 	// what new sandboxes get.
@@ -38,6 +36,13 @@ type newForm struct {
 	// allow is what a sandbox with a filtered network may reach from the
 	// start: hosts and built-in lists, with commas or spaces between them.
 	allow string
+	// args are opencode's own arguments, as a shell would take them apart.
+	args string
+	// manyProviders: the form asks which providers (there's more than one).
+	manyProviders bool
+	// placeOK says why a sandbox can't run in an engine and on a runtime
+	// (core's CheckPlace; tests replace it).
+	placeOK func(engine, rt string) error
 
 	mu   sync.Mutex
 	dots map[string]core.DotFiles // the dot files of each folder looked at
@@ -89,8 +94,9 @@ func (nf *newForm) about(c *core.Core) string {
 	return copied
 }
 
-// startForm opens the new-sandbox form.
-func (m *model) startForm() tea.Cmd {
+// startForm opens the new-sandbox form, filled in with what pre says where
+// it says something (nil for nothing): what `new` was given.
+func (m *model) startForm(pre *core.CreateOptions) tea.Cmd {
 	if m.isBusy() {
 		return nil
 	}
@@ -118,45 +124,50 @@ func (m *model) startForm() tea.Cmd {
 		nf.defaults[ws] = n
 		return n
 	}
-	choices, why := c.KeyChoices()
+	if pre == nil {
+		pre = &core.CreateOptions{}
+	}
+	choices, why := c.KeyChoicesFor(pre.Engine, pre.Runtime)
 	keyOpts := make([]huh.Option[string], len(choices))
 	for i, k := range choices {
 		keyOpts[i] = huh.NewOption(k.Label+"  "+m.t.Dim.Render(k.Detail), k.Value)
 	}
 	nf.key = "new"
+	if k := pre.Key; k != "" {
+		known := false
+		for _, ch := range choices {
+			known = known || ch.Value == k
+		}
+		if !known { // a path, say: as it was given, for Create to check
+			keyOpts = append(keyOpts, huh.NewOption(k, k))
+		}
+		nf.key = k
+	}
 	// What new sandboxes get when nothing more is asked.
 	nf.network, _ = core.NetworkFor("")
 	nf.gateway = "on"
 	if !gateway.Wanted(os.Getenv(gateway.Switch)) {
 		nf.gateway = "off"
 	}
-	if nf.tripwire, err = core.TripwireFor("", nf.gateway == "on"); err != nil {
-		nf.tripwire = "on" // what the variable says is said when the form ends
+	nf.fill(c, pre)
+	if nf.tripwire, err = core.TripwireFor(pre.Tripwire, nf.gateway == "on"); err != nil || nf.tripwire == "" {
+		nf.tripwire = "on" // what's wrong is said when the form ends
 	}
+	nf.placeOK = c.CheckPlace
 	fields := []huh.Field{
 		huh.NewInput().Title("Folder to copy").
 			DescriptionFunc(func() string { return nf.about(c) }, &nf.folder).
 			Value(&nf.folder).
 			SuggestionsFunc(func() []string { return dirSuggestions(nf.folder) }, &nf.folder).
-			Validate(func(v string) error {
-				if strings.TrimSpace(v) == "" {
-					return nil // nothing is copied
-				}
-				_, err := c.ResolveWorkspace(expand(v))
-				return err
-			}),
+			Validate(func(v string) error { return nf.checkFolder(c, v) }),
 		huh.NewInput().Title("Name").
 			PlaceholderFunc(defaultName, &nf.folder).
 			Value(&nf.name).
-			Validate(func(v string) error {
-				if v == "" {
-					return nil
-				}
-				return c.CheckName(v)
-			}),
-		huh.NewSelect[string]().Title("SSH key").Description(why).Options(keyOpts...).Value(&nf.key),
+			Validate(func(v string) error { return nf.checkName(c, v) }),
+		keyField(nf, why, keyOpts),
 	}
 	if len(ps) > 1 {
+		nf.manyProviders = true
 		opts := make([]huh.Option[string], len(ps))
 		for i, p := range ps {
 			opts[i] = huh.NewOption(p.ID+"  "+m.t.Dim.Render(p.Description), p.ID)
@@ -166,13 +177,9 @@ func (m *model) startForm() tea.Cmd {
 		fields = append(fields, huh.NewMultiSelect[string]().Title("Providers the sandbox may use").
 			Description("space selects one or more").
 			Options(opts...).Height(min(len(opts), 8)+2).Value(&nf.providers).
-			Validate(func(v []string) error {
-				if len(v) == 0 {
-					return errors.New("pick at least one")
-				}
-				return nil
-			}))
+			Validate(func(v []string) error { return checkProviders(v) }))
 	}
+	fields = append(fields, optionFields(m, nf, pre)...)
 	m.nf = nf
 	// In a text field, tab completes the folder being typed, as in the copy
 	// prompt and a shell (huh's own key for that is ctrl+e); enter moves on.
@@ -181,16 +188,52 @@ func (m *model) startForm() tea.Cmd {
 	km.Input.AcceptSuggestion = key.NewBinding(key.WithKeys("tab", "ctrl+e"), key.WithHelp("tab", "complete"))
 	km.Input.Next = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "next"))
 	km.MultiSelect.Toggle = key.NewBinding(key.WithKeys(km.MultiSelect.Toggle.Keys()...), key.WithHelp("space", "select"))
-	// The footer shows the keys (see formHints), not the form itself.
-	m.form = huh.NewForm(
-		huh.NewGroup(fields...).Title("New sandbox"),
-		huh.NewGroup(moreFields(m, nf)...).Title("New sandbox: more options").WithHideFunc(func() bool { return !nf.more }),
-	).WithTheme(huh.ThemeFunc(huh.ThemeCharm)).WithKeyMap(km).WithShowHelp(false).WithWidth(min(max(m.w-8, 40), 90))
+	km.Select.Left = key.NewBinding(key.WithKeys("left", "h"), key.WithHelp("←/→", "change"))
+	km.Select.Right = key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("←/→", "change"))
+	// The footer shows the keys (see formHints), not the form itself. Every
+	// option is on the one page: what isn't changed keeps what's shown.
+	m.form = huh.NewForm(huh.NewGroup(fields...).Title("New sandbox")).
+		WithTheme(huh.ThemeFunc(huh.ThemeCharm)).WithKeyMap(km).WithShowHelp(false).WithWidth(min(max(m.w-8, 40), 100))
 	m.mode = formMode
-	if nf.network == "none" {
-		m.say(info, "new sandboxes get no network (%s), so no SSH key whichever is picked; ctrl+o changes that", core.NetworkEnv)
-	}
 	return tea.Batch(m.form.Init(), m.sizeForm())
+}
+
+// fill sets the form's fields to what o says, where it says something: what
+// `new` was given. The network and the gateway are filled in before (they
+// decide what the tripwire is by default).
+func (nf *newForm) fill(c *core.Core, o *core.CreateOptions) {
+	nf.place = o.Engine + "|" + o.Runtime
+	switch {
+	case o.Empty:
+		nf.folder = ""
+	case o.Workspace != "":
+		nf.folder = o.Workspace
+		if ws, err := c.ResolveWorkspace(expand(o.Workspace)); err == nil {
+			nf.folder = ui.Tilde(ws)
+		}
+	}
+	nf.name, nf.providers = o.Name, o.Providers
+	if o.Network != "" {
+		nf.network = o.Network
+	}
+	if o.Gateway != "" {
+		nf.gateway = o.Gateway
+	}
+	nf.allow = strings.Join(o.Allow, ", ")
+	nf.memory, nf.cpus = o.Memory, o.CPUs
+	var args []string
+	for _, a := range o.Args {
+		args = append(args, shellQuote(a))
+	}
+	nf.args = strings.Join(args, " ")
+}
+
+// shellQuote writes an argument so that splitArgs reads it back the same.
+func shellQuote(a string) string {
+	if a != "" && strings.Trim(a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%_+=:,./-") == "" {
+		return a
+	}
+	return "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 }
 
 // options are what the form asks Create for, for a sandbox by that name.
@@ -199,6 +242,7 @@ func (nf *newForm) options(name string) core.CreateOptions {
 		Network: nf.network, Gateway: nf.gateway,
 		Memory: strings.TrimSpace(nf.memory), CPUs: strings.TrimSpace(nf.cpus), Allow: hostWords(nf.allow),
 		Tripwire: nf.tripwire}
+	o.Args, _ = splitArgs(nf.args)
 	if nf.empty() {
 		o.Workspace, o.Empty = "", true
 	}
@@ -221,104 +265,90 @@ func placeOf(v string) (engine, rt string) {
 	return
 }
 
-// moreFields are the options that have defaults: what the sandbox can
-// reach, where it runs, where its providers' API keys are, and how much
-// memory and how many CPUs it may use.
-func moreFields(m *model, nf *newForm) []huh.Field {
+// keyField asks which SSH key; why says why keys from ~/.ssh aren't
+// offered, if they aren't. Without a network it gets none, and says so.
+func keyField(nf *newForm, why string, opts []huh.Option[string]) huh.Field {
+	f := huh.NewSelect[string]().Inline(true).
+		TitleFunc(func() string {
+			if nf.network == "none" {
+				return "SSH key: none, whichever is picked: without a network it has nowhere to log in to"
+			}
+			return "SSH key"
+		}, &nf.network).
+		Options(opts...).Value(&nf.key)
+	if why != "" { // (an empty description would still take a line)
+		f.Description(why)
+	}
+	return f
+}
+
+// optionFields are the options that have defaults, each on a line of its
+// own: what the sandbox can reach, where it runs, where its providers' API
+// keys are, its tripwire, the memory and CPUs it may use, and opencode's
+// own arguments.
+func optionFields(m *model, nf *newForm, pre *core.CreateOptions) []huh.Field {
 	c, dim := m.c, m.t.Dim.Render
 	var places []huh.Option[string]
+	known := false
 	for _, p := range c.Places() {
 		places = append(places, huh.NewOption(p.Label+"  "+dim(p.Detail), p.Engine+"|"+p.Runtime))
+		known = known || p.Engine+"|"+p.Runtime == nf.place
 	}
 	if len(places) == 0 { // (a form opened where nothing runs sandboxes)
 		places = append(places, huh.NewOption("automatic", "|"))
+		known = known || nf.place == "|"
 	}
-	nf.place = "|"
+	if !known { // as it was given: --engine docker --runtime runc, say
+		label := strings.TrimSpace(pre.Engine + " " + pre.Runtime)
+		places = append(places, huh.NewOption(label+"  "+dim("as asked for"), nf.place))
+	}
 	// What a sandbox gets in the place picked when the field is left empty.
 	usual := func() core.Limits {
 		l, _ := c.LimitsFor(placeOf(nf.place))
 		return l
 	}
 	return []huh.Field{
-		huh.NewSelect[string]().Title("Network").
-			Description("what the sandbox can reach").
+		huh.NewSelect[string]().Title("Network").Inline(true).
 			Options(
 				huh.NewOption("open  "+dim("the internet, your network and services on this machine"), "open"),
-				huh.NewOption("filtered  "+dim("only its providers and the hosts you allow"), "filtered"),
-				huh.NewOption("none  "+dim("only its providers, through the gateway: no SSH key, no downloads"), "none"),
+				huh.NewOption("filtered  "+dim("only its providers and the hosts allowed below"), "filtered"),
+				huh.NewOption("none  "+dim("only its providers: no SSH key, no downloads"), "none"),
 			).Value(&nf.network),
 		huh.NewInput().Title("Allowed hosts").
-			Description("for a filtered network: hosts, or the lists github, gitlab, npm, pypi, go").
-			Placeholder("github, example.com").
+			PlaceholderFunc(func() string {
+				if nf.network == "filtered" {
+					return "hosts, or github, gitlab, npm, pypi, go"
+				}
+				return "only with a filtered network"
+			}, &nf.network).
 			Value(&nf.allow).
-			Validate(func(v string) error {
-				ws := hostWords(v)
-				if len(ws) > 0 && nf.network != "filtered" {
-					return errors.New("a list of hosts goes with the filtered network: pick that above, or leave this empty")
-				}
-				for _, w := range ws {
-					if err := netpolicy.Check(w); err != nil {
-						return err
-					}
-				}
-				return nil
-			}),
-		huh.NewSelect[string]().Title("Runs in").
-			Description("what isolates it").
+			Validate(nf.checkHosts),
+		huh.NewSelect[string]().Title("Runs in").Inline(true).
 			Options(places...).Value(&nf.place).
-			Validate(func(v string) error {
-				engine, rt := placeOf(v)
-				if err := c.CheckPlace(engine, rt); err != nil {
-					return err
-				}
-				if nf.network == "none" || nf.key == "new" || nf.key == "none" {
-					return nil
-				}
-				choices, _ := c.KeyChoicesFor(engine, rt)
-				for _, k := range choices {
-					if k.Value == nf.key {
-						return nil
-					}
-				}
-				return fmt.Errorf("the SSH key picked before (%s) would have to be copied into a sandbox there; go back and pick a disposable key or none", nf.key)
-			}),
-		huh.NewSelect[string]().Title("API keys").
-			Description("where its providers' API keys are").
+			Validate(func(v string) error { return nf.checkPlace(c, v) }),
+		huh.NewSelect[string]().Title("API keys").Inline(true).
 			Options(
-				huh.NewOption("on this machine  "+dim("a gateway here puts them into its requests"), "on"),
+				huh.NewOption("proxied  "+dim("they stay on this machine; a gateway here puts them into its requests"), "on"),
 				huh.NewOption("inside the sandbox  "+dim("in its config, where the agent can read them"), "off"),
 			).Value(&nf.gateway).
-			Validate(func(v string) error {
-				if v == "off" && nf.network != "open" {
-					return errors.New("without a network of its own, a sandbox reaches its providers through the gateway only")
-				}
-				return nil
-			}),
-		huh.NewSelect[string]().Title("Tripwire").
-			Description("decoy credentials in its home, which nothing real uses").
+			Validate(nf.checkGateway),
+		huh.NewSelect[string]().Title("Tripwire").Inline(true).
 			Options(
-				huh.NewOption("on  "+dim("a request that carries one out is refused, and you're told"), "on"),
+				huh.NewOption("on  "+dim("decoy credentials: one leaving is refused, and you're told"), "on"),
 				huh.NewOption("stop  "+dim("and the sandbox is stopped"), "stop"),
 				huh.NewOption("off  "+dim("no decoys"), "off"),
 			).Value(&nf.tripwire).
-			Validate(func(v string) error {
-				if v != "off" && nf.gateway == "off" {
-					return errors.New("the tripwire is watched by the gateway: with the API keys inside the sandbox, pick off")
-				}
-				return nil
-			}),
+			Validate(nf.checkTripwire),
 		huh.NewInput().Title("Memory").
-			Description("the most it may use, like 8g or 512m; never more than where it runs has").
 			PlaceholderFunc(func() string {
 				if l := usual(); l.MemoryMB > 0 {
-					return core.MemoryArg(l.MemoryMB)
+					return core.MemoryArg(l.MemoryMB) + " (like 8g or 512m)"
 				}
 				return "no limit"
 			}, &nf.place).
 			Value(&nf.memory).
-			Validate(func(v string) error { return limitError(core.CheckLimits(strings.TrimSpace(v), "")) }),
+			Validate(checkMemory),
 		huh.NewInput().Title("CPUs").
-			Description("the most it may use").
 			PlaceholderFunc(func() string {
 				if l := usual(); l.CPUs > 0 {
 					return fmt.Sprint(l.CPUs)
@@ -326,8 +356,80 @@ func moreFields(m *model, nf *newForm) []huh.Field {
 				return "no limit"
 			}, &nf.place).
 			Value(&nf.cpus).
-			Validate(func(v string) error { return limitError(core.CheckLimits("", strings.TrimSpace(v))) }),
+			Validate(checkCPUs),
+		huh.NewInput().Title("opencode arguments").
+			Placeholder("none (e.g. --model provider/model)").
+			Value(&nf.args).
+			Validate(func(v string) error { _, err := splitArgs(v); return err }),
 	}
+}
+
+// The form's checks, each of one field's value, in the light of the others.
+
+func (nf *newForm) checkFolder(c *core.Core, v string) error {
+	if strings.TrimSpace(v) == "" {
+		return nil // nothing is copied
+	}
+	_, err := c.ResolveWorkspace(expand(v))
+	return err
+}
+
+func (nf *newForm) checkName(c *core.Core, v string) error {
+	if v == "" {
+		return nil
+	}
+	return c.CheckName(v)
+}
+
+func checkProviders(v []string) error {
+	if len(v) == 0 {
+		return errors.New("pick at least one")
+	}
+	return nil
+}
+
+func (nf *newForm) checkHosts(v string) error {
+	ws := hostWords(v)
+	if len(ws) > 0 && nf.network != "filtered" {
+		return errors.New("a list of hosts goes with the filtered network: pick that above, or leave this empty")
+	}
+	for _, w := range ws {
+		if err := netpolicy.Check(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (nf *newForm) checkPlace(c *core.Core, v string) error {
+	engine, rt := placeOf(v)
+	if err := nf.placeOK(engine, rt); err != nil {
+		return err
+	}
+	if nf.network == "none" || nf.key == "new" || nf.key == "none" {
+		return nil
+	}
+	choices, _ := c.KeyChoicesFor(engine, rt)
+	for _, k := range choices {
+		if k.Value == nf.key {
+			return nil
+		}
+	}
+	return fmt.Errorf("the SSH key picked (%s) would have to be copied into a sandbox there; pick a disposable key or none", nf.key)
+}
+
+func (nf *newForm) checkGateway(v string) error {
+	if v == "off" && nf.network != "open" {
+		return errors.New("without a network of its own, a sandbox reaches its providers through the gateway only")
+	}
+	return nil
+}
+
+func (nf *newForm) checkTripwire(v string) error {
+	if v != "off" && nf.gateway == "off" {
+		return errors.New("the tripwire is watched by the gateway: with the API keys inside the sandbox, pick off")
+	}
+	return nil
 }
 
 // limitError is why a limit typed in the form can't be used, without the
@@ -341,6 +443,83 @@ func limitError(err error) error {
 		msg = strings.TrimPrefix(msg, by)
 	}
 	return errors.New(msg)
+}
+
+func checkMemory(v string) error { return limitError(core.CheckLimits(strings.TrimSpace(v), "")) }
+func checkCPUs(v string) error   { return limitError(core.CheckLimits("", strings.TrimSpace(v))) }
+
+// check runs every field's check on what the form holds now, and says which
+// field is wrong first: for a sandbox created from any field (ctrl+s).
+func (nf *newForm) check(c *core.Core) error {
+	_, argsErr := splitArgs(nf.args)
+	for _, f := range []struct {
+		title string
+		err   error
+	}{
+		{"Folder to copy", nf.checkFolder(c, nf.folder)},
+		{"Name", nf.checkName(c, nf.name)},
+		{"Providers", func() error {
+			if nf.manyProviders {
+				return checkProviders(nf.providers)
+			}
+			return nil
+		}()},
+		{"Allowed hosts", nf.checkHosts(nf.allow)},
+		{"Runs in", nf.checkPlace(c, nf.place)},
+		{"API keys", nf.checkGateway(nf.gateway)},
+		{"Tripwire", nf.checkTripwire(nf.tripwire)},
+		{"Memory", checkMemory(nf.memory)},
+		{"CPUs", checkCPUs(nf.cpus)},
+		{"opencode arguments", argsErr},
+	} {
+		if f.err != nil {
+			return fmt.Errorf("%s: %w", f.title, f.err)
+		}
+	}
+	return nil
+}
+
+// splitArgs takes arguments apart as a shell would: at spaces, except in
+// quotes; a backslash keeps the next character as it is.
+func splitArgs(s string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	in, quote, escaped := false, rune(0), false
+	for _, r := range s {
+		switch {
+		case escaped:
+			cur.WriteRune(r)
+			escaped, in = false, true
+		case r == '\\' && quote != '\'':
+			escaped = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote, in = r, true
+		case r == ' ' || r == '\t' || r == '\n':
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	switch {
+	case quote != 0:
+		return nil, fmt.Errorf("a %c is never closed", quote)
+	case escaped:
+		return nil, errors.New("it ends in a backslash")
+	case in:
+		out = append(out, cur.String())
+	}
+	return out, nil
 }
 
 // sizeForm tells the form how much room it has, so it shows every field
@@ -418,12 +597,13 @@ func formHints(f *huh.Form) [][2]string {
 }
 
 func (m *model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
-	// ctrl+o asks the options that have defaults too, after the last field.
-	if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+o" && !m.nf.more {
-		m.nf.more = true
-		m.form.UpdateFieldPositions()
-		m.say(info, "more options follow the last field: network and its allowed hosts, where it runs, API keys, tripwire, memory and CPUs")
-		return m, nil
+	// ctrl+s creates the sandbox from any field, with what the form shows.
+	if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+s" {
+		if err := m.nf.check(m.c); err != nil {
+			m.say(bad, "%v", err)
+			return m, nil
+		}
+		return m.createFromForm()
 	}
 	// tab moves on from a text field with nothing to complete. Never from
 	// the last field: there, moving on would create the sandbox.
@@ -442,6 +622,14 @@ func (m *model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.say(info, "no sandbox created")
 		return m, nil
 	case huh.StateCompleted:
+		return m.createFromForm()
+	}
+	return m, cmd
+}
+
+// createFromForm creates the sandbox the form describes.
+func (m *model) createFromForm() (tea.Model, tea.Cmd) {
+	{
 		nf, c := m.nf, m.c
 		m.mode, m.form = progressMode, nil
 		ws, _ := nf.workspace(c)
@@ -454,6 +642,7 @@ func (m *model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ws == "" {
 			m.prog.title = "Creating sandbox '" + name + "', with nothing copied into it"
 		}
+		m.prog.notes = append(m.prog.notes, prefix(false)+nf.summary(c))
 		if d := nf.dotFiles(c, ws); len(d.Found) > 0 {
 			m.prog.notes = append(m.prog.notes, prefix(true)+"copying its dot files too: "+d.List(4))
 		}
@@ -462,7 +651,39 @@ func (m *model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return createdMsg{created, err}
 		})
 	}
-	return m, cmd
+}
+
+// summary says in a line what the sandbox gets: "network filtered (github)
+// · Apple container · API keys proxied · tripwire on · 4 GB of
+// memory, 4 CPUs".
+func (nf *newForm) summary(c *core.Core) string {
+	network := "network " + nf.network
+	if ws := hostWords(nf.allow); nf.network == "filtered" && len(ws) > 0 {
+		network += " (" + strings.Join(ws, ", ") + ")"
+	}
+	where := "automatic"
+	for _, p := range c.Places() {
+		if p.Engine+"|"+p.Runtime == nf.place {
+			where = p.Label
+		}
+	}
+	keys := map[string]string{"on": "API keys proxied", "off": "API keys inside"}[nf.gateway]
+	l, _ := c.LimitsFor(placeOf(nf.place))
+	if m := strings.TrimSpace(nf.memory); m != "" {
+		l.MemoryMB, _ = core.ParseMemory(m)
+	}
+	if n := strings.TrimSpace(nf.cpus); n != "" {
+		fmt.Sscan(n, &l.CPUs)
+	}
+	limits := l.String()
+	if l == (core.Limits{}) {
+		limits = "the usual limits"
+	}
+	parts := []string{network, where, keys, "tripwire " + nf.tripwire, limits}
+	if strings.TrimSpace(nf.args) != "" {
+		parts = append(parts, "opencode "+strings.TrimSpace(nf.args))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // dirSuggestions completes the folder being typed.

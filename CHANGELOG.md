@@ -4,6 +4,34 @@ All notable changes to opencode-sandbox. Versions follow
 [Semantic Versioning](https://semver.org); each release is tagged `vX.Y.Z`.
 To update, see [Updating](README.md#updating).
 
+## [0.17.0] - 2026-11-28
+
+### Changed
+
+- **`opencode-sandbox new` opens the dashboard's new-sandbox form** on a
+  terminal, as `n` does, filled in with what you gave it (folder, `-n`, `-k`,
+  `--network`, `--memory`, `-- ARGS`…). Every other option is there too,
+  set to what the sandbox gets by itself; `ctrl-s` creates it. Its questions
+  one after another (which key, which providers, a pause over dot files) are
+  gone. Quitting opencode afterwards leaves you in the dashboard.
+- `new -y` creates the sandbox from what it's given without the form, as
+  `new` does off a terminal (scripts): `-k` is needed then.
+
+- **The dashboard's new-sandbox form shows every option `new` takes**, on one
+  page: folder, name, SSH key, providers, network and its allowed hosts,
+  where it runs, API keys, tripwire, memory, CPUs. Each is set to what a
+  sandbox gets if it's left alone, so you see it before the sandbox is made.
+  They were hidden behind `ctrl-o` before.
+- `ctrl-s` creates the sandbox from any field; on the last, `enter` does too.
+  If a field is wrong, it says which.
+- While a sandbox is being created, the dashboard says in a line what it gets:
+  network, where it runs, API keys, tripwire, limits.
+
+### Added
+
+- The form takes opencode's own arguments too (`--model provider/model`, say),
+  as `new -- ARGS` does.
+
 ## [0.16.0] - 2026-11-28
 
 ### Added
@@ -538,6 +566,7 @@ First release.
   `--resume` warns about sandboxes created by an older version.
 - Bundles opencode 2.4.2 (x86_64 and arm64 builds, checksums verified).
 
+[0.17.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.17.0
 [0.16.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.16.0
 [0.15.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.15.0
 [0.14.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.14.0
