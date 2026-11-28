@@ -35,6 +35,9 @@ type Filter struct {
 	Refused func(host string, port int, why string)
 	// Log is told about each connection; may be nil.
 	Log func(format string, args ...any)
+	// Trip looks for the sandbox's decoy credentials in what goes out; nil
+	// where it has none.
+	Trip *Tripwire
 
 	// dial replaces the dialer in tests.
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
@@ -155,6 +158,9 @@ func (f *Filter) tunnel(w http.ResponseWriter, r *http.Request) {
 		deny(w, http.StatusForbidden, "plain HTTP goes through the proxy as a request, not as a tunnel")
 		return
 	}
+	if f.caughtHost(w, host, port) {
+		return
+	}
 	if ok, why := f.Decide(r.Context(), host, port); !ok {
 		f.logf("refused %s:%d: %s", host, port, why)
 		deny(w, http.StatusForbidden, why)
@@ -188,7 +194,7 @@ func (f *Filter) tunnel(w http.ResponseWriter, r *http.Request) {
 		done <- struct{}{}
 	}()
 	go func() {
-		if err := f.forward(up, io.MultiReader(io.LimitReader(buf.Reader, int64(buf.Reader.Buffered())), down), host); err != nil {
+		if err := f.forward(up, io.MultiReader(io.LimitReader(buf.Reader, int64(buf.Reader.Buffered())), down), host, port); err != nil {
 			f.refused(host, port, err.Error())
 			f.logf("closed %s:%d: %v", host, port, err)
 		}
@@ -201,7 +207,7 @@ func (f *Filter) tunnel(w http.ResponseWriter, r *http.Request) {
 // forward passes what the sandbox sends on to the server. If it starts
 // with a TLS handshake, the name it asks for must be the host the tunnel is
 // to: a server that hosts many sites would otherwise serve another one.
-func (f *Filter) forward(up io.Writer, from io.Reader, host string) error {
+func (f *Filter) forward(up io.Writer, from io.Reader, host string, port int) error {
 	var first []byte
 	buf := make([]byte, 16<<10)
 	for {
@@ -217,13 +223,55 @@ func (f *Filter) forward(up io.Writer, from io.Reader, host string) error {
 		case state == helloNamed && name != "" && !strings.EqualFold(strings.TrimSuffix(name, "."), host):
 			return fmt.Errorf("the tunnel to %s was closed: its TLS handshake asked for %s instead", host, name)
 		}
+		if f.Trip != nil {
+			if nd, ok := f.Trip.find(first); ok {
+				f.caughtTunnel(Catch{File: nd.file, Form: nd.form}, host, port)
+				return nil
+			}
+		}
 		if _, werr := up.Write(first); werr != nil || err != nil {
 			return nil
 		}
 		break
 	}
-	_, _ = io.Copy(up, from)
+	if f.Trip == nil {
+		_, _ = io.Copy(up, from)
+		return nil
+	}
+	// What follows is looked through as it goes, with the end of the start,
+	// so a decoy across the two is found too.
+	if c, ok, _ := f.Trip.watch(up, from, first); ok {
+		f.caughtTunnel(c, host, port)
+	}
 	return nil
+}
+
+// caughtHost refuses a host whose name carries a decoy, or that only a
+// decoy names.
+func (f *Filter) caughtHost(w http.ResponseWriter, host string, port int) bool {
+	if f.Trip == nil {
+		return false
+	}
+	c, ok := f.Trip.Host(host)
+	if !ok {
+		return false
+	}
+	where := "the name of a host it asked for (" + host + ")"
+	if c.Form == "its host" {
+		where = "a connection to " + net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	tripped(w, f.Trip, c, where, f.Log)
+	return true
+}
+
+// caughtTunnel reports a decoy found in what the sandbox sent through a
+// tunnel, which is closed.
+func (f *Filter) caughtTunnel(c Catch, host string, port int) {
+	c.Where = "a tunnel to " + net.JoinHostPort(host, strconv.Itoa(port))
+	f.logf("caught a decoy (%s, %s) in %s: closed it", c.File, c.Form, c.Where)
+	if f.Trip.Caught != nil {
+		f.Trip.Caught(c)
+	}
 }
 
 // plain serves a plain HTTP request for a page elsewhere (GET http://…).
@@ -236,6 +284,27 @@ func (f *Filter) plain(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		deny(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if f.caughtHost(w, host, port) {
+		return
+	}
+	where := "a request to " + net.JoinHostPort(host, strconv.Itoa(port))
+	var body *Body
+	if f.Trip != nil {
+		if c, ok := f.Trip.Request(r); ok {
+			tripped(w, f.Trip, c, where, f.Log)
+			return
+		}
+		c, caught, watched, err := f.Trip.look(r)
+		switch {
+		case caught:
+			tripped(w, f.Trip, c, where, f.Log)
+			return
+		case err != nil:
+			deny(w, http.StatusBadRequest, "can't read the request: "+err.Error())
+			return
+		}
+		body = watched
 	}
 	if ok, why := f.Decide(r.Context(), host, port); !ok {
 		f.logf("refused %s:%d: %s", host, port, why)
@@ -261,11 +330,26 @@ func (f *Filter) plain(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			if body != nil {
+				if c, ok := body.Caught(); ok {
+					status = http.StatusForbidden
+					tripped(w, f.Trip, c, where, f.Log)
+					return
+				}
+			}
 			status = http.StatusBadGateway
 			f.failed(w, host, port, err)
 		},
 	}
 	rp.ServeHTTP(w, r)
+	if body != nil {
+		if c, ok := body.Caught(); ok && status != http.StatusForbidden {
+			c.Where = where
+			if f.Trip.Caught != nil {
+				f.Trip.Caught(c)
+			}
+		}
+	}
 	f.logf("%s:%d %s -> %d in %s", host, port, r.Method, status, time.Since(started).Round(time.Millisecond))
 }
 

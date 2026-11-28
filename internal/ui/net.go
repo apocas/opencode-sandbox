@@ -45,6 +45,17 @@ func NetWord(word string) string {
 // it's one a rule covers anyway.
 func HostPort(host string, port int) string { return netpolicy.Target(host, port) }
 
+// Times is "once", "twice" or "3 times".
+func Times(n int) string {
+	switch n {
+	case 1:
+		return "once"
+	case 2:
+		return "twice"
+	}
+	return fmt.Sprintf("%d times", n)
+}
+
 // Ago says how long ago something was: "2 minutes ago", "just now".
 func Ago(t time.Time) string {
 	d := time.Since(t)

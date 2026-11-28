@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -110,5 +111,47 @@ func TestNetView(t *testing.T) {
 	m.Update(rowsMsg{ss: sample()})
 	if m.mode != listMode {
 		t.Errorf("after the sandbox was deleted: mode %v", m.mode)
+	}
+}
+
+// A sandbox whose tripwire caught something is marked in the list, and its
+// details say what and where.
+func TestTripwireInDashboard(t *testing.T) {
+	m := newTest(t)
+	ss := sample()
+	ss[0].Tripwire, ss[0].Caught = "on", 2
+	ss[0].LastCatch = &core.TripCatch{Time: time.Now().Add(-3 * time.Minute), File: "~/.aws/credentials", Form: "base64", Where: "a request to provider 'p1'"}
+	ss[1].Tripwire = "stop"
+	out := screen(t, m, 130, 30, rowsMsg{ss: ss})
+	lines := strings.Split(out, "\n")
+	marked := 0
+	for _, l := range lines {
+		if strings.Contains(l, " ! ") {
+			marked++
+			if !strings.Contains(l, "api-7f3a") {
+				t.Errorf("marked: %q", l)
+			}
+		}
+	}
+	// (the selected row is drawn plain: its mark is there too)
+	if marked == 0 && !strings.Contains(out, "› ! ") {
+		t.Errorf("the caught sandbox isn't marked:\n%s", out)
+	}
+	details := func(name string) string {
+		for i, r := range m.rows {
+			if r.Name == name {
+				m.cursor = i
+			}
+		}
+		return strings.Join(strings.Fields(ansi.Strip(m.details(200))), " ")
+	}
+	if d := details("api-7f3a"); !strings.Contains(d, "tripwire caught twice, last 3 minutes ago: ~/.aws/credentials in a request to provider 'p1' · opencode-sandbox tripwire api-7f3a") {
+		t.Errorf("details: %q", d)
+	}
+	if d := details("web-12bc"); !strings.Contains(d, "tripwire decoy credentials in its home, and it's stopped if one leaves; nothing caught") {
+		t.Errorf("details of a sandbox with nothing caught: %q", d)
+	}
+	if d := details("infra"); strings.Contains(d, "tripwire") {
+		t.Errorf("details of a sandbox without a tripwire: %q", d)
 	}
 }

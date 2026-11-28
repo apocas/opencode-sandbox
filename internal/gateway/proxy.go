@@ -72,6 +72,21 @@ type Proxy struct {
 	Transport http.RoundTripper
 	// Log is told about each request, without its secrets; may be nil.
 	Log func(format string, args ...any)
+	// Trip looks for the sandbox's decoy credentials in each request; nil
+	// where it has none.
+	Trip *Tripwire
+}
+
+// tripped refuses a request that carried a decoy, and reports it.
+func tripped(w http.ResponseWriter, t *Tripwire, c Catch, where string, logf func(string, ...any)) {
+	c.Where = where
+	if logf != nil {
+		logf("caught a decoy (%s, %s) in %s", c.File, c.Form, where)
+	}
+	if t.Caught != nil {
+		t.Caught(c)
+	}
+	refuse(w, http.StatusForbidden, caughtMessage(c, where))
 }
 
 // DefaultTransport reaches servers as any program on this machine would
@@ -139,6 +154,37 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	token, start := p.Token(), time.Now()
 	status := 0
+	var body *Body
+	if p.Trip != nil {
+		where := "a request to " + what + " '" + id + "'"
+		if c, ok := p.Trip.Request(r); ok {
+			tripped(w, p.Trip, c, where, p.Log)
+			return
+		}
+		c, caught, watched, err := p.Trip.look(r)
+		switch {
+		case caught:
+			tripped(w, p.Trip, c, where, p.Log)
+			return
+		case err != nil:
+			refuse(w, http.StatusBadRequest, "can't read the request: "+err.Error())
+			return
+		}
+		body = watched
+		defer func() {
+			if body == nil {
+				return
+			}
+			// Caught after the server answered (it didn't wait for the
+			// whole body): too late to refuse, not to report.
+			if c, ok := body.Caught(); ok && status != http.StatusForbidden {
+				c.Where = where
+				if p.Trip.Caught != nil {
+					p.Trip.Caught(c)
+				}
+			}
+		}()
+	}
 	rp := &httputil.ReverseProxy{
 		Transport:     p.Transport,
 		FlushInterval: -1, // answers are streamed
@@ -183,6 +229,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			if body != nil {
+				if c, ok := body.Caught(); ok {
+					status = http.StatusForbidden
+					tripped(w, p.Trip, c, "a request to "+what+" '"+id+"'", p.Log)
+					return
+				}
+			}
 			status = http.StatusBadGateway
 			p.logf("%s %s: %v", what, id, err)
 			refuse(w, http.StatusBadGateway, "can't reach "+what+" '"+id+"' from your machine: "+err.Error())

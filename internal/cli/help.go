@@ -73,6 +73,11 @@ copied like the rest: they're named first, and on a terminal you're asked.
   --gateway on|off
                on (the default): its providers' API keys stay on this machine.
                off: they go into its config.
+  --tripwire on|stop|off
+               on (the default): decoy credentials are planted in its home,
+               and a request that carries one out through the gateway is
+               refused and you're told. stop: the sandbox is stopped too.
+               off: no decoys.
   --memory AMOUNT
                the most memory it may use, like 8g or 512m (default: 4g). Over
                that, what runs in it is stopped; this machine isn't starved.
@@ -80,13 +85,16 @@ copied like the rest: they're named first, and on a terminal you're asked.
   -- ARGS      pass the remaining arguments to opencode
 
 A sandbox never gets more memory or CPUs than its engine has. The defaults of
-the last six options can be set in the environment (see opencode-sandbox
-help): OPENCODE_SANDBOX_NETWORK, _ENGINE, _RUNTIME, _GATEWAY, _MEMORY, _CPUS.`},
+--network, --engine, --runtime, --gateway, --tripwire, --memory and --cpus
+can be set in the environment (see opencode-sandbox help):
+OPENCODE_SANDBOX_NETWORK, _ENGINE, _RUNTIME, _GATEWAY, _TRIPWIRE, _MEMORY,
+_CPUS.`},
 	{"ls", "", "list sandboxes", `
 Lists sandboxes: their state, what isolates them (docker, gvisor or apple),
 their SSH key (* when its private part is stored inside), providers (* when
 an API key or an MCP server's secret is stored inside), age and the folder
-they were copied from.`},
+they were copied from. A sandbox whose tripwire caught a decoy credential
+leaving it is named below the list.`},
 	{"open", "[NAME]", "reopen a sandbox, continuing its last opencode session", `
 Reopens a sandbox and continues its last opencode session, or attaches to it
 if it's open in another terminal (not in Apple container). Without NAME, asks
@@ -128,6 +136,15 @@ Puts hosts on the list a sandbox with a filtered network is denied, which
 wins over what's allowed (deny one host under an allowed *.example.com, say),
 and takes them off the allowed ones. With the name of a built-in list, takes
 that list off.`},
+	{"tripwire", "NAME [--clear]", "show a sandbox's decoy credentials, and when one was caught", `
+Shows the decoy credentials planted in a sandbox's home (~/.aws/credentials,
+~/.git-credentials, ~/.netrc, ~/.npmrc), which nothing real uses, and each
+time one was caught leaving the sandbox through its gateway: in a request to
+a provider or an MCP server, or with a filtered network, to a host. Such a
+request is refused. Something in the sandbox read the file: an agent hunting
+for credentials, or one that had a reason to.
+
+  --clear      forget what was caught`},
 	{"health", "", "check that sandboxes can run here and how they're isolated", `
 Checks that sandboxes can run here, shows how a new one is isolated, and what
 you could install to isolate sandboxes better. Exits 1 if they can't run.`},
@@ -224,6 +241,9 @@ the dashboard: your sandboxes, and keys to create, open, copy and delete them.
   OPENCODE_SANDBOX_ASK         off: don't ask on screen (macOS) when a sandbox
                                with a filtered network wants a host that's on
                                no list; refuse it and write it down
+  OPENCODE_SANDBOX_TRIPWIRE    stop: stop a new sandbox when one of its decoy
+                               credentials is caught leaving it; off: plant
+                               none (default: on, refuse and tell you)
   OPENCODE_SANDBOX_MEMORY      the most memory a new sandbox may use, like 8g
                                (default: 4g, or all the engine has if less)
   OPENCODE_SANDBOX_CPUS        the most CPUs a new sandbox may use (default: 4,

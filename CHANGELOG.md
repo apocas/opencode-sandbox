@@ -4,6 +4,42 @@ All notable changes to opencode-sandbox. Versions follow
 [Semantic Versioning](https://semver.org); each release is tagged `vX.Y.Z`.
 To update, see [Updating](README.md#updating).
 
+## [0.16.0] - 2026-11-28
+
+### Added
+
+- **A tripwire: decoy credentials in each sandbox, and an alarm when one
+  leaves it.** New sandboxes get `~/.aws/credentials`, `~/.git-credentials`,
+  `~/.netrc` and `~/.npmrc` in their home, with values made for each sandbox
+  that nothing real uses. Something that reads them, as a prompt-injected
+  agent hunting for keys does, sends them back to the model in its next
+  request; the gateway looks for them there (also in base64 or hex), refuses
+  that request, and tells you: a notification on macOS (or `notify-send` on a
+  Linux desktop), a `!` in the dashboard, a line under `ls`. See
+  [Tripwire](README.md#tripwire).
+- `opencode-sandbox tripwire NAME` shows a sandbox's decoys and each time one
+  was caught: which, how it was encoded, and where it was going.
+  `--clear` forgets them.
+- `new --tripwire stop` also stops the sandbox when a decoy is caught;
+  `--tripwire off` plants none. `OPENCODE_SANDBOX_TRIPWIRE` sets the default,
+  the dashboard's form (`ctrl-o`) asks it, and `health` says what new
+  sandboxes get.
+- With a filtered network, host names, plain-HTTP requests and tunnels are
+  looked at too, and the made-up host the registry decoys name is never
+  reached.
+
+### Notes
+
+- A request of up to 32 MB is read whole before it's passed on, so one that
+  carries a decoy never reaches the provider; a larger one is looked through
+  as it goes.
+- The decoys are planted by the gateway each time a sandbox opens, where no
+  such file is there already. No tool in the sandbox uses them: git has no
+  credential helper there, and the registry credentials are for a host that
+  doesn't exist.
+- Sandboxes made before 0.16.0, and those with their API keys inside
+  (`--gateway off`), have no tripwire.
+
 ## [0.15.0] - 2026-11-28
 
 ### Added
@@ -502,6 +538,7 @@ First release.
   `--resume` warns about sandboxes created by an older version.
 - Bundles opencode 2.4.2 (x86_64 and arm64 builds, checksums verified).
 
+[0.16.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.16.0
 [0.15.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.15.0
 [0.14.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.14.0
 [0.13.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.13.0

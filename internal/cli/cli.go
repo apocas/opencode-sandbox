@@ -134,7 +134,7 @@ func (x *cli) main(args []string) (int, error) {
 	run, ok := map[string]func([]string) (int, error){
 		"new": x.newCmd, "ls": x.ls, "open": x.open, "shell": x.shell, "key": x.key,
 		"cp": x.cp, "get": x.get, "rm": x.rm, "build": x.build, "agents": x.agents,
-		"allow": x.allow, "deny": x.deny, "net": x.net,
+		"allow": x.allow, "deny": x.deny, "net": x.net, "tripwire": x.tripwire,
 	}[cmd]
 	if !ok {
 		return 0, usagef("unknown command: %s (see: opencode-sandbox help)", cmd)
@@ -212,6 +212,8 @@ func (x *cli) newCmd(args []string) (int, error) {
 			o.Runtime, err = value("the name of a Docker runtime")
 		case a == "--gateway":
 			o.Gateway, err = value("on or off")
+		case a == "--tripwire":
+			o.Tripwire, err = value("on, stop or off")
 		case a == "--memory":
 			o.Memory, err = value("an amount of memory, like 8g or 512m")
 		case a == "--cpus":
@@ -254,6 +256,9 @@ func (x *cli) newCmd(args []string) (int, error) {
 		o.Key = "none" // nowhere to log in to: no question to ask
 	}
 	if err := core.CheckLimits(o.Memory, o.CPUs); err != nil {
+		return 0, usageError{err.Error()}
+	}
+	if err := core.CheckTripwire(o.Tripwire, o.Gateway); err != nil {
 		return 0, usageError{err.Error()}
 	}
 	ws := "" // of a sandbox that starts empty
@@ -390,6 +395,12 @@ func (x *cli) ls(args []string) (int, error) {
 		if s.KeyInside {
 			x.out(x.t.Dim.Render("* private key stored inside the sandbox (no host ssh-agent where it runs)"))
 			break
+		}
+	}
+	for _, s := range ss {
+		if s.Caught > 0 {
+			x.out(x.t.Fg(x.t.Warn).Render(fmt.Sprintf("* sandbox '%s': a decoy credential was caught leaving it %s (see: opencode-sandbox tripwire %s)",
+				s.Name, times(s.Caught), s.Name)))
 		}
 	}
 	for _, s := range ss {

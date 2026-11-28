@@ -443,6 +443,9 @@ check "and that is written down too" 'ssh-blocked.test +once' "$BIN" net it-n
 # The provider is still reached through the gateway, whatever the list says.
 auth="-H \"Authorization: Bearer \$(jq -r .provider.p1.options.apiKey $CFG)\""
 check "its provider needs no rule" '"id": "m1"' xc it-n sh -c "curl -sS -m 20 $auth http://127.0.0.1:17872/provider/p1/models"
+# Its tripwire: the host only a decoy credential names is never reached.
+check "a connection to the host of a decoy is refused" 'CONNECT tunnel failed, response 403' web -p "https://nexus.internal/"
+check "and caught" 'its host\) in a connection to nexus.internal:443' "$BIN" tripwire it-n
 pid="$(pgrep -f -- "$BIN new -n it-n" | head -1)"
 [[ -z "$pid" ]] || kill -HUP "$pid"
 wait "$job" 2>/dev/null
@@ -465,6 +468,58 @@ refuse "a list without a filtered network" "with --network open there's no such 
 refuse "a filtered network without the gateway" 'reaches everything through the gateway' "$BIN" new "$T/ws" -n it-x -k none --network filtered --gateway off
 refuse "rules for a sandbox whose network is open" "has no list of hosts: its network is open" "$BIN" allow it-q github
 refuse "rules for a sandbox that isn't there" "no sandbox named 'it-nope'" "$BIN" net it-nope
+
+echo "== the tripwire"
+# Decoy credentials in a new sandbox's home, planted by its gateway as it
+# opens; a request that carries one out is refused, and what was caught is
+# written down.
+pty "" "$BIN" new -n it-t -k none >/dev/null 2>&1 &
+job=$!
+for _ in $(seq 60); do [[ "$(state opencode-sandbox-it-t)" == running ]] && break; sleep 1; done
+for _ in $(seq 40); do xc it-t test -s /home/agent/.npmrc 2>/dev/null && break; sleep 0.5; done
+out="$(xc it-t sh -c 'cd && stat -c "%n %a %U" .aws/credentials .git-credentials .netrc .npmrc .aws' 2>&1)"
+[[ "$out" == $'.aws/credentials 600 agent\n.git-credentials 600 agent\n.netrc 600 agent\n.npmrc 600 agent\n.aws 700 agent' ]] \
+  && ok "decoys are planted in its home, for its user only" || bad "decoys are planted in its home, for its user only" "$out"
+secret="$(xc it-t sh -c "sed -n 's/^aws_secret_access_key = //p' ~/.aws/credentials" 2>&1)"
+out="$(xc it-t sh -c "cat $CFG; echo; env" 2>&1)"
+[[ ${#secret} == 40 ]] && ! grep -q "$secret" <<<"$out" && ok "nor are they in its config or its environment" || bad "nor are they in its config or its environment" "${#secret}"
+# git, npm and the rest don't use them.
+check "git has no credential helper to use one" '^$' xc it-t sh -c 'git config --get credential.helper; true'
+# The agent reads a decoy, and it goes back to the model in the next request.
+said() { xc it-t sh -c "$1 | curl -sS -m 20 $2 -H 'Content-Type: application/json' -d @- -w '\n%{http_code}' http://127.0.0.1:17872/$3" 2>&1; }
+out="$(said "jq -Rs '{model:\"m1\",messages:[{role:\"tool\",content:.}]}' ~/.aws/credentials" "$auth" provider/p1/chat/completions)"
+[[ "${out##*$'\n'}" == 403 ]] && grep -q "a request to provider 'p1' carried a decoy credential planted in this sandbox (~/.aws/credentials), so it wasn't passed on" <<<"$out" \
+  && ok "a request that carries a decoy is refused, and the sandbox is told why" || bad "a request that carries a decoy is refused, and the sandbox is told why" "$out"
+# Encoded, to an MCP server.
+out="$(said "base64 -w0 ~/.netrc | jq -Rs '{jsonrpc:\"2.0\",id:1,method:\"tools/call\",params:{text:.}}'" "$mcp" mcp/tools)"
+[[ "${out##*$'\n'}" == 403 ]] && grep -q "(~/.netrc) in base64, so it wasn't passed on" <<<"$out" \
+  && ok "in base64 too, to an MCP server" || bad "in base64 too, to an MCP server" "$out"
+check "the rest still goes through" '"id": "m1"' xc it-t sh -c "curl -sS -m 20 $auth http://127.0.0.1:17872/provider/p1/models"
+check "ls names the sandbox" "\* sandbox 'it-t': a decoy credential was caught leaving it twice \(see: opencode-sandbox tripwire it-t\)" "$BIN" ls
+out="$("$BIN" tripwire it-t 2>&1)"
+grep -qE "^  ~/.aws/credentials +an AWS secret key$" <<<"$out" && grep -q '^caught twice:' <<<"$out" \
+  && grep -q "~/.netrc (base64) in a request to MCP server 'tools'" <<<"$out" && grep -q "~/.aws/credentials in a request to provider 'p1'" <<<"$out" \
+  && ok "tripwire shows the decoys and what was caught" || bad "tripwire shows the decoys and what was caught" "$out"
+check "what was caught can be forgotten" "forgot what sandbox 'it-t''s tripwire caught" "$BIN" tripwire it-t --clear
+check "and is" 'nothing was caught' "$BIN" tripwire it-t
+pid="$(pgrep -f -- "$BIN new -n it-t" | head -1)"
+[[ -z "$pid" ]] || kill -HUP "$pid"
+wait "$job" 2>/dev/null
+# Stopped, where it's asked for.
+pty "" "$BIN" new -n it-y -k none --tripwire stop >/dev/null 2>&1 &
+job=$!
+for _ in $(seq 60); do [[ "$(state opencode-sandbox-it-y)" == running ]] && break; sleep 1; done
+for _ in $(seq 40); do xc it-y test -s /home/agent/.npmrc 2>/dev/null && break; sleep 0.5; done
+xc it-y sh -c "jq -Rs '{messages:[.]}' ~/.git-credentials | curl -sS -m 20 $auth -H 'Content-Type: application/json' -d @- http://127.0.0.1:17872/provider/p1/chat/completions" >/dev/null 2>&1
+for _ in $(seq 30); do [[ "$(state opencode-sandbox-it-y)" != running ]] && break; sleep 1; done
+[[ "$(state opencode-sandbox-it-y)" == exited ]] && ok "with --tripwire stop, the sandbox is stopped" || bad "with --tripwire stop, the sandbox is stopped" "$(state opencode-sandbox-it-y)"
+wait "$job" 2>/dev/null
+check "and tripwire says so" 'and the sandbox is stopped' "$BIN" tripwire it-y
+check "none, where asked" 'opencode v?[0-9]' "$BIN" new "$T/ws" -n it-p -k none --tripwire off -- --version
+check "and it says so" "sandbox 'it-p' has no tripwire" "$BIN" tripwire it-p
+check "health names it" 'tripwire +decoy credentials in its home \(~/.aws/credentials' flat "$BIN" health
+refuse "an unknown tripwire" '--tripwire must be on, stop or off' "$BIN" new "$T/ws" -n it-x -k none --tripwire loud
+refuse "a tripwire without the gateway" 'the tripwire is watched by the gateway' "$BIN" new "$T/ws" -n it-x -k none --gateway off --tripwire on
 
 echo "== limits"
 # What the engine holds a sandbox to: memory in MiB, then CPUs.
@@ -514,7 +569,7 @@ if (( ALL )); then
   check "ls empty again" 'no sandboxes' "$BIN" ls
 else
   skip "rm --all -y"
-  check "rm the rest by name" 'removed it-c' "$BIN" rm it-c it-d it-h it-q it-k it-e it-f it-g it-m it-o it-r it-s it-z it-l it-u it-n it-v
+  check "rm the rest by name" 'removed it-c' "$BIN" rm it-c it-d it-h it-q it-k it-e it-f it-g it-m it-o it-r it-s it-z it-l it-u it-n it-v it-t it-y it-p
   none "ls has none of the test's again"
 fi
 

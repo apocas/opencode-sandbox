@@ -201,7 +201,7 @@ func (a *Apple) Rows(label string) ([]backend.Row, error) {
 			Created: HumanDuration(now.Sub(c.Configuration.CreationDate)) + " ago",
 			Source:  l("source"), Providers: l("providers"), KeyMode: l("keymode"), Runtime: l("runtime"),
 			Engine: "apple", Version: l("version"), Gateway: l("gateway"), Network: l("network"),
-			Memory: l("memory"), CPUs: l("cpus"),
+			Memory: l("memory"), CPUs: l("cpus"), Tripwire: l("tripwire"),
 		}
 	}
 	return rows, nil

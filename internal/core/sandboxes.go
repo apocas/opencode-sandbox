@@ -56,6 +56,12 @@ type Sandbox struct {
 	// Filtered: it has no network of its own, and reaches its providers and
 	// the hosts on its list, through the gateway.
 	Filtered bool
+	// Tripwire is "on" or "stop" where decoy credentials are planted in it;
+	// Caught is how many times one was caught leaving it, LastCatch the
+	// latest.
+	Tripwire  string
+	Caught    int
+	LastCatch *TripCatch
 	// Limits are the memory and CPUs it may use (none in Docker before
 	// 0.12.0).
 	Limits  Limits
@@ -118,6 +124,10 @@ func (a *Core) Sandboxes() ([]Sandbox, error) {
 			KeyKind: r.KeyKind, Key: r.Key, KeyName: key[strings.LastIndexByte(key, '/')+1:],
 			KeyInside: r.KeyMode == "file", Providers: r.Providers, Gateway: r.Gateway != "", APIKeysInside: a.keysInside(r), NoNetwork: r.Network == "none", Filtered: r.Network == "filtered",
 			Limits: limitsOf(r), Source: r.Source, Version: r.Version,
+		}
+		if r.Tripwire == "on" || r.Tripwire == "stop" {
+			out[i].Tripwire = r.Tripwire
+			out[i].Caught, out[i].LastCatch = catchesOf(r.Name)
 		}
 	}
 	return out, nil
@@ -183,6 +193,7 @@ func (a *Core) Remove(n string) (Removed, error) {
 	_ = os.RemoveAll(state.SandboxDir(n))
 	_ = os.RemoveAll(state.GatewayDir(n)) // its gateway ended with it
 	_ = os.RemoveAll(state.NetDir(n))     // and its rules are no other sandbox's
+	_ = os.RemoveAll(state.TripDir(n))    // nor its decoys
 	r := Removed{Name: n}
 	if kind == "disposable" {
 		r.Disposable = true

@@ -207,9 +207,22 @@ func (a *Core) Gateway(name string) {
 	proxy := &gateway.Proxy{Token: src.token, Routes: src.routes, Transport: gateway.DefaultTransport(), Log: logger.Printf}
 	// With a filtered network, the gateway is also the sandbox's way out,
 	// to the hosts on its list.
+	// Its tripwire: the decoys are planted as it opens, and looked for in
+	// what leaves it.
+	if mode, _ := e.Label(c, state.Label("tripwire")); mode == "on" || mode == "stop" {
+		if g, err := newTripGuard(name, mode, logger.Printf); err != nil {
+			logger.Printf("no tripwire: %v", err)
+		} else {
+			g.stop = func() { _ = e.Stop(c, 3) }
+			proxy.Trip = g.tripwire()
+			go g.plant(e, c)
+		}
+	}
 	var filter http.Handler
 	if network, _ := e.Label(c, state.Label("network")); network == "filtered" {
-		filter = newNetGuard(name, logger.Printf).filter()
+		f := newNetGuard(name, logger.Printf).filter()
+		f.Trip = proxy.Trip
+		filter = f
 	}
 	handler := gateway.Handler(proxy, filter)
 	logger.Printf("serving sandbox '%s'", name)

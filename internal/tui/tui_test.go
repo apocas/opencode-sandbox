@@ -231,6 +231,7 @@ func pump(m *model, cmd tea.Cmd, depth int) {
 // withForm opens the new-sandbox form on a config with two providers.
 func withForm(t *testing.T) *model {
 	t.Helper()
+	t.Setenv(core.TripwireEnv, "")
 	m := newTest(t)
 	cfg := filepath.Join(t.TempDir(), "oc.json")
 	if err := os.WriteFile(cfg, []byte(`{"provider":{"p1":{"name":"One","models":{"m1":{}}},"p2":{"name":"Two","models":{"m2":{},"m3":{}}}}}`), 0o644); err != nil {
@@ -526,9 +527,10 @@ func TestFormMoreOptions(t *testing.T) {
 	}
 	// Through the first page: folder, name, key, a provider.
 	walk(enter, enter, enter, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}, enter)
-	out = screen(t, m, 110, 32)
+	out = screen(t, m, 110, 48)
 	for _, want := range []string{"New sandbox: more options", "Network", "open", "none", "only its providers, through the gateway", "Runs in", "API keys", "on this machine", "inside the sandbox",
 		"filtered", "only its providers and the hosts you allow", "Allowed hosts", "github, example.com",
+		"Tripwire", "decoy credentials in its home", "and the sandbox is stopped", "no decoys",
 		"Memory", "the most it may use, like 8g or 512m"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the second page lacks %q:\n%s", want, out)
@@ -552,6 +554,14 @@ func TestFormMoreOptions(t *testing.T) {
 	if o := m.nf.options("x"); o.Network != "none" || o.Key != "none" || len(o.Providers) != 1 {
 		t.Errorf("what's asked for without a network: %+v", o)
 	}
+	if o := m.nf.options("x"); o.Tripwire != "on" {
+		t.Errorf("the tripwire by default: %+v", o)
+	}
+	m.nf.tripwire = "stop"
+	if o := m.nf.options("x"); o.Tripwire != "stop" {
+		t.Errorf("the tripwire asked for: %+v", o)
+	}
+	m.nf.tripwire = "on"
 	m.nf.gateway = "off"
 	if o := m.nf.options("x"); o.Gateway != "off" || o.Memory != "" || o.CPUs != "" {
 		t.Errorf("gateway off: %+v", o)

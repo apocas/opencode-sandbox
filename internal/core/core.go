@@ -30,7 +30,7 @@ import (
 
 // Version is this release; images are tagged with it, so after an update the
 // next run builds the matching image by itself.
-const Version = "0.15.0"
+const Version = "0.16.0"
 
 // pidsLimit is the most processes a sandbox may run.
 const pidsLimit = 1024
@@ -386,6 +386,11 @@ func (a *Core) Health() health.Facts {
 	ap := &apple.Apple{R: a.r}
 	f := health.Gather(a.r, a.docker, ap, Version, image())
 	f.PidsLimit = pidsLimit
+	if t, err := TripwireFor("", f.Gateway); err != nil {
+		f.TripwireErr = err.Error()
+	} else {
+		f.Tripwire = t
+	}
 	var info backend.Info
 	switch {
 	case f.Engine == "docker" && f.Docker != nil:

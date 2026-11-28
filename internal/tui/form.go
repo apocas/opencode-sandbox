@@ -33,6 +33,8 @@ type newForm struct {
 	// memory ("8g") and cpus ("6") are the most it may use; each empty for
 	// what new sandboxes get.
 	memory, cpus string
+	// tripwire is "on", "stop" or "off" (see core.TripwireFor).
+	tripwire string
 	// allow is what a sandbox with a filtered network may reach from the
 	// start: hosts and built-in lists, with commas or spaces between them.
 	allow string
@@ -128,6 +130,9 @@ func (m *model) startForm() tea.Cmd {
 	if !gateway.Wanted(os.Getenv(gateway.Switch)) {
 		nf.gateway = "off"
 	}
+	if nf.tripwire, err = core.TripwireFor("", nf.gateway == "on"); err != nil {
+		nf.tripwire = "on" // what the variable says is said when the form ends
+	}
 	fields := []huh.Field{
 		huh.NewInput().Title("Folder to copy").
 			DescriptionFunc(func() string { return nf.about(c) }, &nf.folder).
@@ -192,7 +197,8 @@ func (m *model) startForm() tea.Cmd {
 func (nf *newForm) options(name string) core.CreateOptions {
 	o := core.CreateOptions{Workspace: expand(nf.folder), Name: name, Key: nf.key, Providers: nf.providers,
 		Network: nf.network, Gateway: nf.gateway,
-		Memory: strings.TrimSpace(nf.memory), CPUs: strings.TrimSpace(nf.cpus), Allow: hostWords(nf.allow)}
+		Memory: strings.TrimSpace(nf.memory), CPUs: strings.TrimSpace(nf.cpus), Allow: hostWords(nf.allow),
+		Tripwire: nf.tripwire}
 	if nf.empty() {
 		o.Workspace, o.Empty = "", true
 	}
@@ -285,6 +291,19 @@ func moreFields(m *model, nf *newForm) []huh.Field {
 			Validate(func(v string) error {
 				if v == "off" && nf.network != "open" {
 					return errors.New("without a network of its own, a sandbox reaches its providers through the gateway only")
+				}
+				return nil
+			}),
+		huh.NewSelect[string]().Title("Tripwire").
+			Description("decoy credentials in its home, which nothing real uses").
+			Options(
+				huh.NewOption("on  "+dim("a request that carries one out is refused, and you're told"), "on"),
+				huh.NewOption("stop  "+dim("and the sandbox is stopped"), "stop"),
+				huh.NewOption("off  "+dim("no decoys"), "off"),
+			).Value(&nf.tripwire).
+			Validate(func(v string) error {
+				if v != "off" && nf.gateway == "off" {
+					return errors.New("the tripwire is watched by the gateway: with the API keys inside the sandbox, pick off")
 				}
 				return nil
 			}),
@@ -403,7 +422,7 @@ func (m *model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "ctrl+o" && !m.nf.more {
 		m.nf.more = true
 		m.form.UpdateFieldPositions()
-		m.say(info, "more options follow the last field: network and its allowed hosts, where it runs, API keys, memory and CPUs")
+		m.say(info, "more options follow the last field: network and its allowed hosts, where it runs, API keys, tripwire, memory and CPUs")
 		return m, nil
 	}
 	// tab moves on from a text field with nothing to complete. Never from

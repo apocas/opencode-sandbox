@@ -85,6 +85,10 @@ type Facts struct {
 
 	MissingSSH []string // OpenSSH tools not on PATH
 	PidsLimit  int
+	// Tripwire is what new sandboxes get: "on", "stop" or "off";
+	// TripwireErr why OPENCODE_SANDBOX_TRIPWIRE can't be used.
+	Tripwire    string
+	TripwireErr string
 	// Limits says the memory and CPUs a new sandbox may use: "4 GB of
 	// memory, 4 CPUs". LimitsErr is why what the environment asks for
 	// (OPENCODE_SANDBOX_MEMORY, _CPUS) can't be used.

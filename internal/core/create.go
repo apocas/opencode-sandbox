@@ -36,6 +36,8 @@ type sandbox struct {
 	gateway bool
 	// network is "open", "filtered" or "none" (see CreateOptions).
 	network string
+	// tripwire is "on", "stop" or "off" (see TripwireFor).
+	tripwire string
 	// limits are the memory and CPUs it may use; noSwap: the engine can keep
 	// memory over the limit out of swap.
 	limits Limits
@@ -74,6 +76,10 @@ type CreateOptions struct {
 	// "off" (they go into its config). "" leaves it to the environment
 	// (OPENCODE_SANDBOX_GATEWAY), then on.
 	Gateway string
+	// Tripwire is "on" (decoy credentials are planted in it; the gateway
+	// refuses a request that carries one, and tells you), "stop" (and stops
+	// the sandbox) or "off". "" leaves it to TripwireEnv, then on.
+	Tripwire string
 	// Memory ("8g", "512m") and CPUs ("6") are the most it may use. ""
 	// leaves each to the environment (MemoryEnv, CPUsEnv), then to 4 GB and
 	// 4 CPUs; either way no more than the engine has.
@@ -136,6 +142,10 @@ func (a *Core) Create(o CreateOptions) (*Created, error) {
 	if err != nil {
 		return nil, err
 	}
+	trip, err := TripwireFor(o.Tripwire, gw)
+	if err != nil {
+		return nil, err
+	}
 	info := a.info(e)
 	limits, less, err := limitsFor(e.Name(), info, o.Memory, o.CPUs)
 	if err != nil {
@@ -185,7 +195,7 @@ func (a *Core) Create(o CreateOptions) (*Created, error) {
 		return nil, err
 	}
 	sb := &sandbox{name: name, workspace: workspace, gateway: gw, network: network, e: e, plat: plat,
-		limits: limits, noSwap: !info.NoSwapLimit}
+		limits: limits, noSwap: !info.NoSwapLimit, tripwire: trip}
 	if o.Key == "" {
 		return nil, errors.New("no SSH key chosen; pass -k NAME, -k new or -k none")
 	}
@@ -225,9 +235,20 @@ func (a *Core) Create(o CreateOptions) (*Created, error) {
 	if err := a.writeConfig(e, name, sb.providers, sb.gateway, network != "open"); err != nil {
 		return nil, err
 	}
-	// The rules of a sandbox that had this name before aren't this one's.
+	// The rules and decoys of a sandbox that had this name before aren't
+	// this one's.
 	store := netpolicy.Store{Dir: state.NetDir(name)}
 	_ = store.Remove()
+	_ = os.RemoveAll(state.TripDir(name))
+	if trip != "off" {
+		ds, err := newDecoys()
+		if err != nil {
+			return nil, err
+		}
+		if err := tripStoreOf(name).saveDecoys(ds); err != nil {
+			return nil, err
+		}
+	}
 	if network == "filtered" {
 		if err := store.Update(func(p *netpolicy.Policy) error { *p = policy; return nil }); err != nil {
 			return nil, err
@@ -498,6 +519,7 @@ func (a *Core) createContainer(e backend.Engine, sb *sandbox, opencodeArgs []str
 			{state.Label("version"), Version},
 			{state.Label("runtime"), a.runtimeOf(e, sb.plat)},
 			{state.Label("network"), sb.network},
+			{state.Label("tripwire"), sb.tripwire},
 		},
 		// Hardening: immutable rootfs, no capabilities, no privilege
 		// escalation, and only the variables below. Your host SSH_AUTH_SOCK
@@ -617,6 +639,7 @@ func (a *Core) abandon(sb *sandbox) {
 	_ = os.Remove(state.ConfigFile(sb.name))
 	_ = os.RemoveAll(state.SandboxDir(sb.name))
 	_ = os.RemoveAll(state.GatewayDir(sb.name))
+	_ = os.RemoveAll(state.TripDir(sb.name))
 	sshagent.Stop(state.AgentDir(sb.name))
 	if sb.keyCreated { // only a key we just made
 		a.discardKey(sb.name, sb.keyPath)

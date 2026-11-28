@@ -14,7 +14,7 @@ func base(goos string) Facts {
 		Version: "0.5.0", GOOS: goos, Machine: "amd64", Home: "/home/u", DockerCLI: true, Engine: "docker",
 		Image: "opencode-sandbox:0.5.0", ImageOK: true,
 		Config: "/home/u/.config/opencode/opencode.json", Providers: 2, PidsLimit: 1024, Gateway: true,
-		Limits: "4 GB of memory, 4 CPUs",
+		Limits: "4 GB of memory, 4 CPUs", Tripwire: "on",
 	}
 }
 
@@ -229,6 +229,19 @@ func TestReport(t *testing.T) {
 		}, linux, true,
 			[]string{"which can be read inside the sandbox (OPENCODE_SANDBOX_GATEWAY is off); and the secrets of 3 MCP servers in your opencode config"},
 			[]string{"stay on this machine", "Except"}},
+		{"the tripwire, on", nil, linux, true,
+			[]string{"tripwire   decoy credentials in its home (~/.aws/credentials, ~/.git-credentials, ~/.netrc, ~/.npmrc)", "`opencode-sandbox tripwire NAME` shows what was caught."},
+			[]string{"is stopped"}},
+		{"the tripwire, stopping", func(f *Facts) { f.Tripwire = "stop" }, linux, true,
+			[]string{"and the sandbox is stopped (OPENCODE_SANDBOX_TRIPWIRE is stop)."}, nil},
+		{"the tripwire, off", func(f *Facts) { f.Tripwire = "off" }, linux, true,
+			[]string{"tripwire   none (OPENCODE_SANDBOX_TRIPWIRE is off)"}, []string{"decoy"}},
+		{"the tripwire, without a gateway", func(f *Facts) { f.Tripwire, f.Gateway = "off", false }, linux, true,
+			[]string{"tripwire   none: the tripwire is watched by the gateway (OPENCODE_SANDBOX_GATEWAY is off)"}, nil},
+		{"the tripwire, set wrong", func(f *Facts) {
+			f.Tripwire, f.TripwireErr = "", `OPENCODE_SANDBOX_TRIPWIRE must be on, stop or off, not "loud"`
+		}, linux, false,
+			[]string{`no         OPENCODE_SANDBOX_TRIPWIRE must be on, stop or off`}, nil},
 		{"the gateway switched off", func(f *Facts) { f.Gateway, f.KeysInside = false, []KeyInside{{"p9", "x"}} }, linux, true,
 			[]string{"api keys   only the chosen providers' keys, which can be read inside the sandbox (OPENCODE_SANDBOX_GATEWAY is off)"},
 			[]string{"stay on this machine", "Except", "MCP"}},

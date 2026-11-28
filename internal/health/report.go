@@ -108,6 +108,9 @@ func setup(p *printer, f Facts) bool {
 	if f.LimitsErr != "" {
 		fail(f.LimitsErr)
 	}
+	if f.TripwireErr != "" {
+		fail(f.TripwireErr)
+	}
 
 	cfg := f.tilde(f.Config)
 	switch f.ConfigErr {
@@ -146,6 +149,7 @@ func appleIsolation(p *printer, f Facts) {
 	p.item("files", "a copy of your folder in /workspace, never the folder itself")
 	p.item("ssh keys", sshKeys(f, "only a disposable key or none, stored inside the sandbox, where anything running there can copy it: "+f.Agent.NoAgentWhy))
 	p.item("api keys", apiKeys(f))
+	p.item("tripwire", tripwire(f))
 	p.item("network", network(f, "open: the internet, your local network and services on this Mac, but not other sandboxes (each has a network of its own)"))
 	p.item("hardening", "non-root user, read-only root filesystem, no capabilities; the VM has "+limits(f)+". Apple container has no no-new-privileges or process limit; the VM stands in for them.")
 }
@@ -161,6 +165,7 @@ func isolation(p *printer, f Facts) {
 		p.item("ssh keys", sshKeys(f, "only a disposable key or none, stored inside the sandbox, where anything running there can copy it: "+f.Agent.NoAgentWhy))
 	}
 	p.item("api keys", apiKeys(f))
+	p.item("tripwire", tripwire(f))
 	p.item("network", network(f, "open: the internet, your local network and services on this machine, but not other sandboxes"))
 
 	h := "non-root user, read-only root filesystem, no capabilities, no-new-privileges"
@@ -180,6 +185,20 @@ func isolation(p *printer, f Facts) {
 		h += "; no seccomp filter, as Docker's is switched off"
 	}
 	p.item("hardening", h)
+}
+
+// tripwire says what a new sandbox's tripwire does.
+func tripwire(f Facts) string {
+	const decoys = "decoy credentials in its home (~/.aws/credentials, ~/.git-credentials, ~/.netrc, ~/.npmrc), which nothing real uses: a request that carries one out through the gateway is refused and you're told"
+	switch {
+	case f.Tripwire == "on":
+		return decoys + ". `opencode-sandbox tripwire NAME` shows what was caught."
+	case f.Tripwire == "stop":
+		return decoys + ", and the sandbox is stopped (OPENCODE_SANDBOX_TRIPWIRE is stop)."
+	case !f.Gateway:
+		return "none: the tripwire is watched by the gateway (OPENCODE_SANDBOX_GATEWAY is off)"
+	}
+	return "none (OPENCODE_SANDBOX_TRIPWIRE is off)"
 }
 
 // limits says the memory and CPUs a new sandbox may use.

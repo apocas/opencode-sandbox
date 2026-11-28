@@ -170,6 +170,17 @@ func NetworkWords(s core.Sandbox) string {
 	return "open: the internet, your network and services on this machine"
 }
 
+// TripwireWords says in words what a sandbox's tripwire does.
+func TripwireWords(s core.Sandbox) string {
+	switch s.Tripwire {
+	case "on":
+		return "decoy credentials in its home; nothing caught"
+	case "stop":
+		return "decoy credentials in its home, and it's stopped if one leaves; nothing caught"
+	}
+	return "none"
+}
+
 // Limits says in words the memory and CPUs a sandbox may use.
 func Limits(s core.Sandbox) string {
 	if s.Limits == (core.Limits{}) {

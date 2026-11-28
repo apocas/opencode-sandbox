@@ -76,6 +76,10 @@ func DataDir() string {
 	return filepath.Join(home(), ".local/share/opencode-sandbox")
 }
 
+// TripDir holds a sandbox's tripwire: the decoy credentials planted in it,
+// and what was caught.
+func TripDir(name string) string { return filepath.Join(DataDir(), "tripwire", name) }
+
 // NetDir holds the rules of a sandbox with a filtered network: the hosts
 // it may reach, and the ones it was refused.
 func NetDir(name string) string { return filepath.Join(DataDir(), "net", name) }

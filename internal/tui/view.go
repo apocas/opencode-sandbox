@@ -260,9 +260,12 @@ func (m *model) list(w, h int) string {
 	var out []string
 	for i := off; i < len(m.rows) && i < off+h; i++ {
 		s := m.rows[i]
-		mark := " "
-		if m.marked[s.Name] {
+		mark, markStyle := " ", t.Accented
+		switch {
+		case m.marked[s.Name]:
 			mark = "✓"
+		case s.Caught > 0: // its tripwire caught something
+			mark, markStyle = "!", t.Fg(t.Warn)
 		}
 		cols := pad(s.Name, nameW) + " " + pad(ui.Status(s), stateW) + " " + pad(s.RunsIn, runsW)
 		if provW > 4 {
@@ -273,7 +276,7 @@ func (m *model) list(w, h int) string {
 			out = append(out, lipgloss.NewStyle().Background(t.Sel).Foreground(t.Accent).Bold(true).Render(pad(row, w)))
 			continue
 		}
-		row := "  " + t.Accented.Render(mark) + " " + t.Badge(s) + " " + pad(s.Name, nameW) + " " +
+		row := "  " + markStyle.Render(mark) + " " + t.Badge(s) + " " + pad(s.Name, nameW) + " " +
 			pad(t.StatusStyled(s), stateW) + " " + t.Dim.Render(pad(s.RunsIn, runsW))
 		if provW > 4 {
 			row += " " + t.Dim.Render(pad(ui.Providers(s), provW))
@@ -325,6 +328,13 @@ func (m *model) details(w int) string {
 		row("hosts", hosts+t.Dim.Render(" · a shows them"))
 	}
 	row("limits", ui.Limits(*s))
+	switch {
+	case s.Caught > 0:
+		row("tripwire", t.Fg(t.Warn).Render(fmt.Sprintf("caught %s", ui.Times(s.Caught)))+
+			t.Dim.Render(", last "+ui.Ago(s.LastCatch.Time)+": "+s.LastCatch.File+" in "+s.LastCatch.Where+" · opencode-sandbox tripwire "+s.Name))
+	case s.Tripwire != "":
+		row("tripwire", ui.TripwireWords(*s))
+	}
 	row("copied from", ui.Source(*s))
 	provs := s.Providers
 	if provs == "" {

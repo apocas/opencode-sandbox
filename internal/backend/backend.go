@@ -11,6 +11,9 @@ type Row struct {
 	Runtime string // the OCI runtime it was created with ("" before 0.5.0)
 	Gateway string // set if its API keys stay on this machine ("" before 0.9.0)
 	Network string // "none" if it has no network ("" before 0.10.0: open)
+	// Tripwire is "on" or "stop" where decoy credentials are planted in it
+	// ("" before 0.16.0, or "off").
+	Tripwire string
 	// Memory ("4g", "512m") and CPUs ("4") it may use; "" where it has no
 	// such limit, and before 0.12.0.
 	Memory, CPUs string
