@@ -4,6 +4,21 @@ All notable changes to opencode-sandbox. Versions follow
 [Semantic Versioning](https://semver.org); each release is tagged `vX.Y.Z`.
 To update, see [Updating](README.md#updating).
 
+## [0.17.1] - 2026-11-29
+
+### Fixed
+
+- `get` checks for duplicate destination names before copying. For example,
+  asking for both `src/config.json` and `docs/config.json` leaves the
+  destination folder untouched.
+- Creating and removing a sandbox now take a lock on its name. When two
+  launchers try to create the same sandbox, the winner keeps its config
+  and SSH agent.
+- The launcher in a git clone rebuilds when the embedded gateway script or
+  the trusted root used to verify updates changes.
+- Each integration test run cleans up its own sandboxes. Tests that act on
+  every sandbox run only on a disposable CI engine.
+
 ## [0.17.0] - 2026-11-28
 
 ### Changed
@@ -566,6 +581,7 @@ First release.
   `--resume` warns about sandboxes created by an older version.
 - Bundles opencode 2.4.2 (x86_64 and arm64 builds, checksums verified).
 
+[0.17.1]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.17.1
 [0.17.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.17.0
 [0.16.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.16.0
 [0.15.0]: https://github.com/apocas/opencode-sandbox/releases/tag/v0.15.0

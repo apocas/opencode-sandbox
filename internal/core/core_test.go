@@ -330,3 +330,21 @@ func TestEmpty(t *testing.T) {
 		t.Errorf("dot files of no folder: %+v", d)
 	}
 }
+
+type copyOutEngine struct{ fakeEngine }
+
+func (copyOutEngine) Exists(string) bool { return true }
+
+func TestCopyOutRejectsDuplicateDestinationsBeforeCopy(t *testing.T) {
+	dir := t.TempDir()
+	a := &Core{engines: []backend.Engine{&copyOutEngine{}}}
+	paths := []string{"notes.txt", "src/config.json", "/workspace/docs/config.json"}
+	err := a.CopyOut("demo", paths, dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "multiple paths would copy to") {
+		t.Fatalf("CopyOut returned %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("destination after failed preflight: %v, %v", entries, err)
+	}
+}

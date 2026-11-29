@@ -62,4 +62,5 @@ jobs:
       - run: test/integration.sh .bin/opencode-sandbox
         env:
           OPENCODE_SANDBOX_RUNTIME: ${{ matrix.runtime }}
+          IT_DISPOSABLE_ENGINE: "1"
           EXPECT_RUNTIME: ${{ matrix.expect }}

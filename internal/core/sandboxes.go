@@ -172,6 +172,11 @@ type Removed struct {
 
 // Remove deletes a sandbox, its files and its disposable key.
 func (a *Core) Remove(n string) (Removed, error) {
+	lock, err := lockSandbox(n)
+	if err != nil {
+		return Removed{}, err
+	}
+	defer lock.Close()
 	c := state.Prefix + n
 	e := a.engineOf(n)
 	if e == nil {
@@ -268,11 +273,16 @@ func (a *Core) CopyOut(name string, paths []string, here string, done func(src, 
 		base := strings.TrimSuffix(src, "/")
 		return src, base[strings.LastIndexByte(base, '/')+1:]
 	}
+	destinations := make(map[string]bool, len(paths))
 	for _, p := range paths {
 		_, base := source(p)
 		if base == "" || base == "." || base == ".." {
 			return fmt.Errorf("name a file or folder in the sandbox, not %s", p)
 		}
+		if destinations[base] {
+			return fmt.Errorf("multiple paths would copy to %s/%s", here, base)
+		}
+		destinations[base] = true
 		if present(here + "/" + base) {
 			return fmt.Errorf("%s/%s already exists; move it away or copy into another folder", here, base)
 		}
@@ -284,6 +294,10 @@ func (a *Core) CopyOut(name string, paths []string, here string, done func(src, 
 	defer undo()
 	for _, p := range paths {
 		src, base := source(p)
+		// A previous copy may have created an alias on a case-insensitive filesystem.
+		if present(here + "/" + base) {
+			return fmt.Errorf("%s/%s already exists; move it away or copy into another folder", here, base)
+		}
 		if err := e.CopyOut(c, src, here+"/"); err != nil {
 			return fmt.Errorf("could not copy %s out of '%s'", src, name)
 		}

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/apocas/opencode-sandbox/internal/backend"
 	"github.com/apocas/opencode-sandbox/internal/gateway"
@@ -191,6 +192,11 @@ func (a *Core) Create(o CreateOptions) (*Created, error) {
 	if name == "" {
 		name = a.DefaultName(workspace)
 	}
+	lock, err := lockSandbox(name)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
 	if err := a.CheckName(name); err != nil {
 		return nil, err
 	}
@@ -276,13 +282,44 @@ func (a *Core) Create(o CreateOptions) (*Created, error) {
 	return c, nil
 }
 
+// lockSandbox serializes creation and removal, including their cleanup, across
+// launcher processes. Keep the lock file in place so waiters use the same inode.
+func lockSandbox(name string) (*os.File, error) {
+	if err := checkNameSyntax(name); err != nil {
+		return nil, err
+	}
+	if err := state.EnsureRunDir(); err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(state.RunDir(), "locks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("locking sandbox %q: %w", name, err)
+	}
+	return f, nil
+}
+
 // CheckName refuses a name that isn't valid or is taken.
 func (a *Core) CheckName(name string) error {
-	if !validName.MatchString(name) {
-		return fmt.Errorf("invalid sandbox name: %s (letters, digits, _ . and -, starting with a letter or digit)", name)
+	if err := checkNameSyntax(name); err != nil {
+		return err
 	}
 	if a.engineOf(name) != nil {
 		return fmt.Errorf("sandbox '%s' already exists; open it with: opencode-sandbox open %s", name, name)
+	}
+	return nil
+}
+
+func checkNameSyntax(name string) error {
+	if !validName.MatchString(name) {
+		return fmt.Errorf("invalid sandbox name: %s (letters, digits, _ . and -, starting with a letter or digit)", name)
 	}
 	return nil
 }
@@ -639,6 +676,7 @@ func (a *Core) abandon(sb *sandbox) {
 	_ = os.Remove(state.ConfigFile(sb.name))
 	_ = os.RemoveAll(state.SandboxDir(sb.name))
 	_ = os.RemoveAll(state.GatewayDir(sb.name))
+	_ = os.RemoveAll(state.NetDir(sb.name))
 	_ = os.RemoveAll(state.TripDir(sb.name))
 	sshagent.Stop(state.AgentDir(sb.name))
 	if sb.keyCreated { // only a key we just made
