@@ -11,8 +11,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build
@@ -32,7 +32,7 @@ jobs:
           # This version's section of the changelog, without its heading.
           awk -v v="$v" '/^## \[/ { on = index($0, "## [" v "]") == 1; next } on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "no CHANGELOG.md section for $v" >&2; exit 1; }
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest@v4
         id: attest
         with:
           subject-path: dist/opencode-sandbox_*
