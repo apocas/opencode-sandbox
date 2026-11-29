@@ -1,5 +1,9 @@
 # opencode-sandbox
 
+[![ci](https://github.com/apocas/opencode-sandbox/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/apocas/opencode-sandbox/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/apocas/opencode-sandbox)](https://github.com/apocas/opencode-sandbox/releases/latest)
+[![build provenance: attested](https://img.shields.io/badge/build_provenance-attested-2ea44f)](https://github.com/apocas/opencode-sandbox/attestations)
+
 Run [opencode](https://opencode.ai) in hardened sandboxes where the agent works
 on a **copy** of your files, can use **exactly one SSH key** (or none), talks
 only to the **LLM providers you pick**, and never holds their **API keys**.
